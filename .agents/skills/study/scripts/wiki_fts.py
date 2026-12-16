@@ -1871,11 +1871,11 @@ def main() -> int:
     t3x_p.add_argument("query", nargs="*", help="Query string when action=route")
     t3x_p.add_argument(
         "--repo",
-        default=os.environ.get("AGENTSTACKS_RELEASE_REPO", "ShabbyWhineYear/AgentStacks"),
-        help="GitHub/ModelScope repository `<owner>/<repo>` for `t3x install`",
+        default="",
+        help="ModelScope/GitHub repo `<owner>/<repo>` (default: ljynhhzw/stacks-t3x for modelscope; ShabbyWhineYear/AgentStacks for github)",
     )
-    t3x_p.add_argument("--tag", default="latest", help="GitHub Release tag (default: latest)")
-    t3x_p.add_argument("--mirror", choices=("github", "modelscope"), default="github", help="Asset download mirror")
+    t3x_p.add_argument("--tag", default="latest", help="GitHub Release tag or ModelScope branch (default: latest/master)")
+    t3x_p.add_argument("--mirror", choices=("modelscope", "github"), default="modelscope", help="Asset download mirror (default: modelscope)")
     t3x_p.add_argument("--base-url", default="", help="Optional custom base URL for model assets")
     t3x_p.add_argument("--embed-only", action="store_true", help="Install Jasper-600M (186 MiB) only, skip d3-mini")
     t3x_p.add_argument("--skip-build", action="store_true", help="Skip `cargo build --release` during `t3x install`")

@@ -138,16 +138,16 @@ class TestV42ScaleAndFts(unittest.TestCase):
 
     def test_t3x_release_url_and_checksum_parser(self) -> None:
         self.assertEqual(
+            _release_asset_url("", "latest", "modelscope", "", "jasper-600m-prod.t3x"),
+            "https://modelscope.cn/models/ljynhhzw/stacks-t3x/resolve/master/jasper-600m-prod.t3x",
+        )
+        self.assertEqual(
             _release_asset_url("ShabbyWhineYear/AgentStacks", "v4.2.0", "github", "", "jasper-600m-prod.t3x"),
             "https://github.com/ShabbyWhineYear/AgentStacks/releases/download/v4.2.0/jasper-600m-prod.t3x",
         )
         self.assertEqual(
-            _release_asset_url("ShabbyWhineYear/AgentStacks", "latest", "github", "", "SHA256SUMS.txt"),
+            _release_asset_url("", "latest", "github", "", "SHA256SUMS.txt"),
             "https://github.com/ShabbyWhineYear/AgentStacks/releases/latest/download/SHA256SUMS.txt",
-        )
-        self.assertEqual(
-            _release_asset_url("ShabbyWhineYear/AgentStacks", "v4.2.0", "modelscope", "", "jasper-600m-prod.t3x"),
-            "https://modelscope.cn/models/ShabbyWhineYear/AgentStacks/resolve/master/jasper-600m-prod.t3x",
         )
         parsed = _parse_sha256sums("a" * 64 + "  dist/jasper-600m-prod.t3x\n# comment\n" + "b" * 64 + " *d3-mini-text-prod.t3x\n")
         self.assertEqual(parsed["jasper-600m-prod.t3x"], "a" * 64)

@@ -595,29 +595,43 @@ def _safe_extract_tar_gz(archive: Path, dest_dir: Path) -> None:
         tf.extractall(dest_resolved)
 
 
+DEFAULT_MODELSCOPE_REPO = "ljynhhzw/stacks-t3x"
+DEFAULT_GITHUB_REPO = "ShabbyWhineYear/AgentStacks"
+
+
+def _resolve_default_repo(repo: str, mirror: str) -> str:
+    if repo and repo.strip():
+        return repo.strip()
+    if mirror == "modelscope":
+        return (os.environ.get("AGENTSTACKS_MODELSCOPE_REPO") or DEFAULT_MODELSCOPE_REPO).strip()
+    return (os.environ.get("AGENTSTACKS_RELEASE_REPO") or DEFAULT_GITHUB_REPO).strip()
+
+
 def _release_asset_url(repo: str, tag: str, mirror: str, base_url: str, filename: str) -> str:
     if base_url:
         return base_url.rstrip("/") + "/" + filename
+    resolved_repo = _resolve_default_repo(repo, mirror)
     if mirror == "modelscope":
-        return f"https://modelscope.cn/models/{repo}/resolve/master/{filename}"
+        branch = "master" if (not tag or tag == "latest") else tag
+        return f"https://modelscope.cn/models/{resolved_repo}/resolve/{branch}/{filename}"
     if tag == "latest":
-        return f"https://github.com/{repo}/releases/latest/download/{filename}"
-    return f"https://github.com/{repo}/releases/download/{tag}/{filename}"
+        return f"https://github.com/{resolved_repo}/releases/latest/download/{filename}"
+    return f"https://github.com/{resolved_repo}/releases/download/{tag}/{filename}"
 
 
 def t3x_install_assets(
     repo_root: Path,
     *,
-    repo: str = "ShabbyWhineYear/AgentStacks",
+    repo: str = "",
     tag: str = "latest",
-    mirror: str = "github",
+    mirror: str = "modelscope",
     base_url: str = "",
     embed_only: bool = False,
     skip_build: bool = False,
     skip_sync: bool = False,
     dry_run: bool = False,
 ) -> int:
-    """Download verified `stacks-t3x` `.t3x` weights & tokenizers from GitHub Releases / ModelScope, build Rust binary, and sync bank."""
+    """Download verified `stacks-t3x` `.t3x` weights & tokenizers from ModelScope (default) / GitHub Releases, build Rust binary, and sync bank."""
     p = get_t3x_paths(repo_root)
     t3x_dir = p["t3xDir"]
     dist_dir = t3x_dir / "dist"
@@ -625,17 +639,18 @@ def t3x_install_assets(
         print(f"❌ Rust workspace not found at {t3x_dir / 'Cargo.toml'}")
         return 1
 
+    resolved_repo = _resolve_default_repo(repo, mirror)
     assets = ["t3x-tokenizers.tar.gz", "jasper-600m-prod.t3x"]
     if not embed_only:
         assets.append("d3-mini-text-prod.t3x")
 
-    sums_url = _release_asset_url(repo, tag, mirror, base_url, "SHA256SUMS.txt")
-    print(f"📦 stacks-t3x Installer (mirror={mirror}, repo={repo}, tag={tag}, embed_only={embed_only})")
+    sums_url = _release_asset_url(resolved_repo, tag, mirror, base_url, "SHA256SUMS.txt")
+    print(f"📦 stacks-t3x Installer (mirror={mirror}, repo={resolved_repo}, tag={tag}, embed_only={embed_only})")
     print(f"  Checksums URL : {sums_url}")
     for asset in assets:
         dst = dist_dir / asset
         present = dst.is_file() or (asset == "t3x-tokenizers.tar.gz" and p["jasperTok"].is_file() and p["d3Tok"].is_file())
-        print(f"  Asset         : {asset:26s} -> {'local-present' if present else 'download'} ({_release_asset_url(repo, tag, mirror, base_url, asset)})")
+        print(f"  Asset         : {asset:26s} -> {'local-present' if present else 'download'} ({_release_asset_url(resolved_repo, tag, mirror, base_url, asset)})")
     build_desc = "skip" if skip_build else 'RUSTFLAGS="-C target-cpu=native" cargo build --release'
     print(f"  Rust Build    : {build_desc}")
     print(f"  Bank Sync     : {'skip' if skip_sync else 'wiki_t3x.t3x_sync_bank() -> wiki/.t3x-bank.t3vb + .t3rq'}")
@@ -671,9 +686,9 @@ def t3x_install_assets(
                 print(f"  ⏭️  {asset} already present & verified ({dst.stat().st_size / (1024.0 * 1024.0):.1f} MiB)")
             else:
                 print(f"  ♻️  {asset} checksum mismatch; re-downloading...")
-                _download_with_progress(_release_asset_url(repo, tag, mirror, base_url, asset), dst, exp)
+                _download_with_progress(_release_asset_url(resolved_repo, tag, mirror, base_url, asset), dst, exp)
         else:
-            _download_with_progress(_release_asset_url(repo, tag, mirror, base_url, asset), dst, exp)
+            _download_with_progress(_release_asset_url(resolved_repo, tag, mirror, base_url, asset), dst, exp)
         if asset == "t3x-tokenizers.tar.gz":
             _safe_extract_tar_gz(dst, dist_dir)
             print(f"  ✅ Extracted tokenizers into {dist_dir}")

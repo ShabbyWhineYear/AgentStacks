@@ -172,18 +172,25 @@ python3 .agents/skills/study/scripts/scaffold_domains.py \
 ```
 
 ### 4. *(可选)* 一键安装内置裸金属 Rust 1.58-bit `stacks-t3x` 离线检索引擎
-克隆仓库后如需开启**纯离线语义向量召回（Jasper-600M, 186 MiB）+ System-1 精排与零幻觉拒答（d3-mini, 1.13 GiB）**，运行一条命令即可自动从 GitHub Releases（或 ModelScope 镜像）拉取校验权重、原生编译并建库（零 `pip` 依赖）：
+模型权重托管在 **魔搭 ModelScope**：[`https://modelscope.cn/models/ljynhhzw/stacks-t3x`](https://modelscope.cn/models/ljynhhzw/stacks-t3x)（国内免代理高速下载，同时提供**不依赖 AgentStacks 的独立部署与调用指南**）。
+
+克隆仓库后如需在 AgentStacks 中开启**纯离线语义向量召回（Jasper-600M, 186 MiB）+ System-1 精排与零幻觉拒答（d3-mini, 1.13 GiB）**，直接运行一条命令即可自动从 ModelScope 拉取校验权重、原生编译并建库（零 `pip` 依赖）：
 
 ```bash
-# 从 GitHub Releases 安装双模型 + 原生 SIMD 编译 + 同步本地向量库
-python3 .agents/skills/study/scripts/wiki_fts.py t3x install --repo ShabbyWhineYear/AgentStacks --tag v4.2.0
+# 从魔搭 ModelScope 自动安装双模型 (ljynhhzw/stacks-t3x) + 原生 SIMD 编译 + 同步本地向量库
+python3 .agents/skills/study/scripts/wiki_fts.py t3x install
 
 # 仅安装 186 MiB 向量召回模型（跳过 1.13 GiB d3-mini）
-python3 .agents/skills/study/scripts/wiki_fts.py t3x install --repo ShabbyWhineYear/AgentStacks --tag v4.2.0 --embed-only
+python3 .agents/skills/study/scripts/wiki_fts.py t3x install --embed-only
+
+# 如需指定自定义镜像或 GitHub Releases 源：
+# python3 .agents/skills/study/scripts/wiki_fts.py t3x install --mirror github --tag v4.2.0
 
 # 测试本机 1 万 / 10 万 / 100 万 × 2048 维 FWHT-RaBitQ 召回速度与内存
 ./stacks-t3x/target/release/t3x bench-scale
 ```
+
+> 💡 **不想使用 AgentStacks、只想单独用这两个 1.58-bit CPU 模型？** 直接查看 [ModelScope 模型卡片 (`ljynhhzw/stacks-t3x`)](https://modelscope.cn/models/ljynhhzw/stacks-t3x) 或 [`stacks-t3x/README.md`](stacks-t3x/README.md)，支持 `git sparse-checkout` 仅拉取纯 Rust 引擎并通过 Unix Socket 零依赖独立接入任何项目。
 
 <details>
 <summary>🔧 <strong>底层开发者 CLI 速查（由 Agent 在后台自动调用，用户无需手动记忆）</strong></summary>

@@ -106,8 +106,11 @@ python3 .agents/skills/study/scripts/study_runner.py retrieval-bench
 python3 .agents/skills/study/scripts/study_runner.py link-harnesses --check
 python3 .agents/skills/study/scripts/study_runner.py visualize --out scratch/agentstacks_viz.html
 python3 -m unittest discover -s .agents/skills/study/tests -v
-# 5. (Optional) One-command install of bare-metal Rust 1.58-bit `stacks-t3x` offline dense + rerank engine
-python3 .agents/skills/study/scripts/wiki_fts.py t3x install --repo ShabbyWhineYear/AgentStacks --tag v4.2.0
+# 5. (Optional) One-command install of bare-metal Rust 1.58-bit `stacks-t3x` weights from ModelScope (`ljynhhzw/stacks-t3x`)
+#    (Standalone non-AgentStacks usage guide: https://modelscope.cn/models/ljynhhzw/stacks-t3x)
+python3 .agents/skills/study/scripts/wiki_fts.py t3x install
+# Or embed-only (186 MiB Jasper-600M only, skips 1.13 GiB d3-mini):
+python3 .agents/skills/study/scripts/wiki_fts.py t3x install --embed-only
 ./stacks-t3x/target/release/t3x bench-scale
 ```
 
@@ -131,8 +134,8 @@ Engineered for **organically growing libraries from 200 to 1,000,000+ cards** wi
 
 - **Incremental Contentless SQLite FTS5 v6, Indexed SQL BFS & SAG2 v4.1 ([`wiki_fts.py`](.agents/skills/study/scripts/wiki_fts.py))**:
   - Uses SQLite `content='', contentless_delete=1` (auto-detected on SQLite ≥ 3.43) for `O(Δ)` incremental upserts (`1051 ms -> 9.2 ms` no-op, **114× speedup**), automatically promotes `>5,000`-card libraries off monolithic `.search-index.json`, replaces full-table edge scans in `path`/`subgraph` with indexed frontier SQL BFS, and adds Graphify `GRAPH_REPORT.md`, Anthropic `CONFLICTS.md`, PageIndex `raw_tree_index.py`, SAG2 sentence-co-occurrence Hop-2 expansion, and local `<1 ms` Cholesky DPP diversity reranking.
-- **Cross-Machine `/sync` Skill ([`sync_wiki.py`](.agents/skills/study/scripts/sync_wiki.py)) & One-Command `t3x install`**:
-  - Pull/push personal wikis across machines with automatic derived-index rebase healing, and install verified Release weights in one command (`--mirror github|modelscope`, `--embed-only`).
+- **Cross-Machine `/sync` Skill ([`sync_wiki.py`](.agents/skills/study/scripts/sync_wiki.py)) & One-Command ModelScope `t3x install`**:
+  - Pull/push personal wikis across machines with automatic derived-index rebase healing, and install verified 1.58-bit weights directly from [ModelScope (`ljynhhzw/stacks-t3x`)](https://modelscope.cn/models/ljynhhzw/stacks-t3x) in one command (`--embed-only` for 186 MiB Jasper-only; standalone non-AgentStacks usage instructions included on the ModelScope model card).
 
 ## 🧹 v3.4 Empirical Telemetry Closure, Gotcha Scope Caps & Lossless ACE Reconciliation
 
