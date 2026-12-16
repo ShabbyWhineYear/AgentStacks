@@ -820,10 +820,13 @@ class TreeNode:
     quant_rule_count: int = 0
     table_count: int = 0
     has_mermaid: bool = False
+    prefix_summary: str = ""
+    cross_refs: list[str] = field(default_factory=list)
+    oversized: bool = False
     children: list["TreeNode"] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "nodeId": self.node_id,
             "slug": self.slug,
             "title": self.title,
@@ -836,6 +839,13 @@ class TreeNode:
             "hasMermaid": self.has_mermaid,
             "children": [c.to_dict() for c in self.children],
         }
+        if self.prefix_summary:
+            out["prefixSummary"] = self.prefix_summary
+        if self.cross_refs:
+            out["crossRefs"] = self.cross_refs
+        if self.oversized:
+            out["oversized"] = True
+        return out
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "TreeNode":
@@ -852,6 +862,9 @@ class TreeNode:
             quant_rule_count=int(data.get("quantRuleCount", 0)),
             table_count=int(data.get("tableCount", 0)),
             has_mermaid=bool(data.get("hasMermaid", False)),
+            prefix_summary=str(data.get("prefixSummary", "")),
+            cross_refs=[str(x) for x in data.get("crossRefs", []) if isinstance(x, str)],
+            oversized=bool(data.get("oversized", False)),
             children=[cls.from_dict(c) for c in data.get("children", []) if isinstance(c, dict)],
         )
 
@@ -940,13 +953,47 @@ def _summarize_section_lines(sec_lines: list[str], max_chars: int = TOC_NODE_SUM
     return summary
 
 
+_CROSS_REF_RE = re.compile(
+    r"(?:\[\[([^\]]+)\]\]|`([a-z]{2,4}-[a-z0-9-]+(?:#[a-z0-9-]+)?)`|\((?:wiki/)?([a-z0-9_/-]+\.md(?:#[a-z0-9-]+)?)\))",
+    re.IGNORECASE,
+)
+
+
+def _extract_section_cross_refs(sec_text: str, self_page_id: str) -> list[str]:
+    """Extract PageIndex-style cross-section / cross-card pointers cited inside a section."""
+    refs: list[str] = []
+    for m in _CROSS_REF_RE.finditer(sec_text):
+        val = (m.group(1) or m.group(2) or m.group(3) or "").strip()
+        if not val or val == self_page_id:
+            continue
+        if val not in refs:
+            refs.append(val)
+        if len(refs) >= 8:
+            break
+    return refs
+
+
+def _annotate_tree_hierarchy(nodes: list[TreeNode]) -> None:
+    """Populate PageIndex `prefix_summary` for parent nodes with children & `oversized` flag on >8KB leaves."""
+    for n in nodes:
+        if n.children:
+            _annotate_tree_hierarchy(n.children)
+            child_titles = [f"{c.title} (`#{c.slug}`)" for c in n.children[:6]]
+            more = f" (+{len(n.children) - 6} more)" if len(n.children) > 6 else ""
+            n.prefix_summary = f"Contains {len(n.children)} subsection(s): " + ", ".join(child_titles) + more
+            n.oversized = False
+        else:
+            span = max(0, n.char_range[1] - n.char_range[0])
+            n.oversized = span > 8000
+
+
 def build_document_tree(
     page_id: str,
     rel_path: str,
     clean_body: str,
     body_hash: str,
 ) -> DocumentTree:
-    """Build a Sirchmunk-style hierarchical DocumentTree from a Markdown card's clean_body."""
+    """Build a Sirchmunk / PageIndex hierarchical DocumentTree from a Markdown card's clean_body."""
     text = clean_body.strip()
     lines = text.splitlines()
     total_chars = len(text)
@@ -989,6 +1036,8 @@ def build_document_tree(
             quant_rule_count=q_cnt,
             table_count=t_cnt,
             has_mermaid="```mermaid" in text,
+            cross_refs=_extract_section_cross_refs(text, page_id),
+            oversized=total_chars > 8000,
         )
         return DocumentTree(
             page_id=page_id,
@@ -1027,6 +1076,7 @@ def build_document_tree(
                 quant_rule_count=q_cnt,
                 table_count=t_cnt,
                 has_mermaid="```mermaid" in sec_text,
+                cross_refs=_extract_section_cross_refs(sec_text, page_id),
             )
         )
 
@@ -1052,6 +1102,8 @@ def build_document_tree(
                 h2_cur.children.append(node)
             else:
                 top_nodes.append(node)
+
+    _annotate_tree_hierarchy(top_nodes)
 
     return DocumentTree(
         page_id=page_id,

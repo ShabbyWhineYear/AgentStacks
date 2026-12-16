@@ -2153,12 +2153,13 @@ def cmd_coverage_audit(repo_root: Path, domain_filter: str = "all") -> int:
     return 0
 
 
-_MANAGED_SKILLS = ("study", "stacks", "organize")
+_MANAGED_SKILLS = ("study", "stacks", "organize", "sync")
 _CURSOR_RULE_DESCRIPTIONS: dict[str, str] = {
     "agentstacks": "AgentStacks (书栈) Global Constitution & L0 Prefix-Cache-Pinned Router",
     "study": "Invoke ONLY when user explicitly asks for /study or @study to ingest a textbook/video from raw/.",
     "stacks": "Invoke when user asks for /stacks or @stacks to consult the AgentStacks library and refine at turn-end.",
     "organize": "Invoke ONLY when user explicitly asks for /organize or @organize to consolidate and audit AgentStacks.",
+    "sync": "Invoke ONLY when user explicitly asks for /sync or @sync to pull/push/sync AgentStacks across machines.",
 }
 
 

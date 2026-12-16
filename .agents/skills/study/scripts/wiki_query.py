@@ -139,10 +139,14 @@ def format_document_tree_outline(page: WikiPageInfo, subtree_slug: str = "") -> 
         for n in page.doc_tree.all_flat_nodes():
             h_lvl = f"H{n.level}"
             l_rng = f"L{n.line_range[0]}-{n.line_range[1]}"
-            short_sum = n.summary[:95] + "…" if len(n.summary) > 95 else n.summary
-            cmd_hint = f"`read {page.page_id}#{n.slug}` — {short_sum}"
+            warn = " ⚠️[>8KB]" if getattr(n, "oversized", False) else ""
+            base_sum = n.prefix_summary if getattr(n, "prefix_summary", "") else n.summary
+            short_sum = base_sum[:95] + "…" if len(base_sum) > 95 else base_sum
+            xrefs = getattr(n, "cross_refs", [])
+            xref_hint = f" · refs:{','.join(xrefs[:3])}" if xrefs else ""
+            cmd_hint = f"`read {page.page_id}#{n.slug}` — {short_sum}{xref_hint}"
             lines.append(
-                f"   | `{n.node_id}` | {h_lvl} | **{n.title}** | `{l_rng}` | {n.quant_rule_count} | {cmd_hint} |"
+                f"   | `{n.node_id}` | {h_lvl} | **{n.title}**{warn} | `{l_rng}` | {n.quant_rule_count} | {cmd_hint} |"
             )
     return "\n".join(lines)
 
@@ -201,6 +205,9 @@ def search_wiki(
     limit: int = 10,
     as_json: bool = False,
     explain: bool = False,
+    backend: str = "hybrid",
+    deep: bool = False,
+    rerank: bool = False,
 ) -> int:
     return execute_hybrid_search(
         repo_root,
@@ -210,6 +217,9 @@ def search_wiki(
         limit=limit,
         as_json=as_json,
         explain=explain,
+        backend=backend,
+        deep=deep,
+        rerank=rerank,
     )
 
 
@@ -813,11 +823,141 @@ def read_wiki_pages(
     if gotcha_block and tracker.remaining > 180:
         tracker.emit(gotcha_block, allow_truncate=True)
 
+    # Auto-attach active Cross-Source Conflicts involving read cards (Anthropic Knowledge Wiki Ledger)
+    from wiki_conflicts import select_scoped_conflicts
+
+    active_conflicts = select_scoped_conflicts(repo_root, visited_primary | emitted_dep_ids, active_domains, limit=2)
+    if active_conflicts and tracker.remaining > 200:
+        c_lines = [
+            "\n" + "-" * 76,
+            f"⚖️ ACTIVE CROSS-SOURCE CONFLICTS ({len(active_conflicts)} — Do NOT silently overwrite either source!)",
+            "-" * 76,
+        ]
+        for cf in active_conflicts:
+            c_lines.append(f"  • [{cf.get('id')}] {cf.get('topic')} ({cf.get('status')}) — Boundary: {cf.get('synthesisBoundary', '')[:180]}")
+        tracker.emit("\n".join(c_lines), allow_truncate=True)
+
     all_read_ids = visited_primary | emitted_dep_ids
     if all_read_ids:
         record_implicit_card_reads(repo_root, sorted(all_read_ids))
 
     return exit_code
+
+
+def query_graph_path(
+    repo_root: Path,
+    src_target: str,
+    dst_target: str,
+    max_hops: int = 5,
+    include_ambiguous: bool = False,
+) -> int:
+    from wiki_fts import graph_shortest_path
+
+    pages = discover_wiki_pages(repo_root, use_cache=True)
+    p_src = resolve_page(pages, src_target)
+    p_dst = resolve_page(pages, dst_target)
+    src_id = p_src.page_id if p_src else src_target
+    dst_id = p_dst.page_id if p_dst else dst_target
+
+    res = graph_shortest_path(repo_root, src_id, dst_id, max_hops=max_hops, include_ambiguous=include_ambiguous)
+    titles = res["titles"]
+    if not res["found"]:
+        print(f"❌ No path found between `{src_id}` and `{dst_id}` within {max_hops} hops (include_ambiguous={include_ambiguous}).")
+        return 1
+    print(f"🕸️ SHORTEST GRAPH PATH ({res['hops']} hop(s)): `{src_id}` ↔ `{dst_id}`")
+    if res["hops"] == 0:
+        print(f"  • Same card: `{src_id}`")
+        return 0
+    for idx, st in enumerate(res["steps"], 1):
+        t_from = titles.get(st["from"], (st["from"], ""))[1]
+        t_to = titles.get(st["to"], (st["to"], ""))[1]
+        print(
+            f"  {idx}. `{st['from']}` ({t_from}) {st['dir']}[{st['relType']} | {st['trust']}]{st['dir']} `{st['to']}` ({t_to})"
+        )
+    return 0
+
+
+def query_graph_subgraph(
+    repo_root: Path,
+    target: str,
+    hops: int = 2,
+    budget_kb: float = 2.0,
+    include_ambiguous: bool = False,
+) -> int:
+    from wiki_fts import graph_impact_subgraph
+
+    pages = discover_wiki_pages(repo_root, use_cache=True)
+    p = resolve_page(pages, target)
+    root_node = p.page_id if p else (target if target.startswith("script::") else f"script::{target}" if target.endswith((".rs", ".py")) else target)
+
+    res = graph_impact_subgraph(repo_root, root_node, hops=hops, include_ambiguous=include_ambiguous)
+    r_title, r_scope = res["rootInfo"]
+    budget_bytes = int(budget_kb * 1024)
+    lines = [
+        f"🕸️ IMPACT SUBGRAPH (Graphify Bounded BFS | hops<={hops} | budget<={budget_kb:.1f}KB)",
+        f"   Root: `{root_node}` ({r_scope}) — {r_title}",
+        "",
+        f"⬆️  Upstream Prerequisites / Bound Scripts ({len(res['upstreamPrereqs'])}):",
+    ]
+    for it in res["upstreamPrereqs"]:
+        lines.append(f"  • [hop {it['hop']} | {it['trust']} | {it['relType']}] `{it['node']}` ({it['scope']}) — {str(it['title'])[:65]}")
+    lines.append("")
+    lines.append(f"⬇️  Downstream Impacted Dependents ({len(res['downstreamImpacted'])}):")
+    for it in res["downstreamImpacted"]:
+        lines.append(f"  • [hop {it['hop']} | {it['trust']} | {it['relType']}] `{it['node']}` ({it['scope']}) — {str(it['title'])[:65]}")
+
+    out_text = "\n".join(lines)
+    if len(out_text.encode("utf-8")) > budget_bytes:
+        out_text = out_text.encode("utf-8")[:budget_bytes].decode("utf-8", errors="ignore").rstrip() + "\n... [truncated to subgraph budget]"
+    print(out_text)
+    return 0
+
+
+def query_raw_tree(repo_root: Path, target: str | None = None) -> int:
+    """Inspect PageIndex sidecar `<book>.tree.json` files under `raw/`."""
+    raw_root = repo_root / "raw"
+    trees = sorted(raw_root.rglob("*.tree.json")) if raw_root.is_dir() else []
+    if not trees:
+        print("ℹ️ No raw book trees found yet. Run: `python3 .agents/skills/study/scripts/raw_tree_index.py build`")
+        return 0
+    if not target:
+        print(f"📚 RAW BOOK PAGEINDEX TREES ({len(trees)} indexed books under raw/):")
+        for tp in trees[:40]:
+            try:
+                d = json.loads(tp.read_text(encoding="utf-8"))
+                print(
+                    f"  • `{tp.relative_to(repo_root)}` | {d.get('format','?')} | "
+                    f"pages={d.get('totalPages', '?')} | nodes={d.get('nodeCount', 0)} | method={d.get('extractionMethod', '?')}"
+                )
+            except Exception:
+                continue
+        if len(trees) > 40:
+            print(f"  ... (+{len(trees) - 40} more; pass a book name keyword to inspect its TOC)")
+        return 0
+
+    q_low = target.lower()
+    matches = [tp for tp in trees if q_low in str(tp.relative_to(repo_root)).lower()]
+    if not matches:
+        print(f"❌ No raw book tree matching '{target}'.")
+        return 1
+    tp = matches[0]
+    d = json.loads(tp.read_text(encoding="utf-8"))
+    print(f"📖 RAW BOOK TREE: `{tp.relative_to(repo_root)}`")
+    print(f"   Book: `{d.get('sourcePath')}` | Format: {d.get('format')} | Pages: {d.get('totalPages')} | Method: {d.get('extractionMethod')} | Offset: {d.get('pageOffset', 0)}")
+    if d.get("needsVisionToc"):
+        print("   ⚠️ No embedded outline/text TOC detected (likely scanned/art book); inspect first 15 pages visually to populate TOC.")
+    def _print_nodes(nodes: list[dict[str, Any]], indent: int = 0, limit_ref: list[int] = [60]) -> None:
+        for n in nodes:
+            if limit_ref[0] <= 0:
+                return
+            limit_ref[0] -= 1
+            sp, ep = n.get("startPage"), n.get("endPage")
+            pg = f"p.{sp}-{ep}" if sp and ep else (f"p.{sp}" if sp else str(n.get("href", "")))
+            print(f"{'  ' * indent}- [{n.get('nodeId','')}] **{n.get('title','')}** (`{pg}`)")
+            if n.get("children"):
+                _print_nodes(n["children"], indent + 1, limit_ref)
+    _print_nodes(d.get("nodes", []))
+    return 0
 
 
 def query_gotchas(
@@ -878,13 +1018,16 @@ def main() -> int:
     parser.add_argument("--root", type=Path, default=None, help="Repository root")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_search = sub.add_parser("search", help="Unified 4-channel Recall-First + Precision-Reranked cross-domain search")
+    p_search = sub.add_parser("search", help="Unified Recall-First + SQLite FTS5 + Pluggable Jev/Embed cross-domain search")
     p_search.add_argument("query", nargs="+", help="Search keywords (unquoted multi-word queries are joined)")
     p_search.add_argument("--tier", choices=["foundations", "tools_craft", "workflows"], default=None)
     p_search.add_argument("--domain", type=str, default=None)
     p_search.add_argument("--limit", type=int, default=10)
     p_search.add_argument("--json", action="store_true", help="Emit structured JSON output")
     p_search.add_argument("--explain", action="store_true", help="Show per-channel score breakdown")
+    p_search.add_argument("--backend", choices=["hybrid", "fts"], default="hybrid", help="Retrieval backend: hybrid (default) or fast SQLite FTS5")
+    p_search.add_argument("--deep", action="store_true", help="Enable SAG2 dynamic 2-hop bridge expansion (+ contextual Jev if configured)")
+    p_search.add_argument("--rerank", action="store_true", help="Rerank candidates via configured AGENTSTACKS_JEV_URL / d3-mini service")
 
     p_tree = sub.add_parser(
         "tree",
@@ -938,6 +1081,23 @@ def main() -> int:
 
     sub.add_parser("workflows", help="Display AWM Parameterized Workflow Memory (AWM_WORKFLOWS.md)")
     sub.add_parser("scoreboard", help="Display RSI Evolution Scoreboard & ACE Telemetry (SCOREBOARD.md)")
+    sub.add_parser("conflicts", help="Display Anthropic-style Cross-Source Conflict Ledger (CONFLICTS.md)")
+    sub.add_parser("graph-report", help="Display Graphify Structural Health Report (GRAPH_REPORT.md)")
+
+    p_path = sub.add_parser("path", help="Find shortest typed path between two wiki cards (Graphify Tri-State Graph)")
+    p_path.add_argument("src", type=str, help="Source card ID or path")
+    p_path.add_argument("dst", type=str, help="Destination card ID or path")
+    p_path.add_argument("--max-hops", type=int, default=5)
+    p_path.add_argument("--include-ambiguous", action="store_true", help="Allow AMBIGUOUS edges in traversal")
+
+    p_sub = sub.add_parser("subgraph", help="Bounded BFS impact-radius subgraph for a card or bound script")
+    p_sub.add_argument("target", type=str, help="Card ID, path, or bound script path")
+    p_sub.add_argument("--hops", type=int, default=2)
+    p_sub.add_argument("--budget-kb", type=float, default=2.0)
+    p_sub.add_argument("--include-ambiguous", action="store_true")
+
+    p_rawt = sub.add_parser("raw-tree", help="Inspect PageIndex TOC trees (`raw/**/*.tree.json`) for source PDF/EPUB books")
+    p_rawt.add_argument("target", nargs="?", default=None, help="Optional book filename substring to inspect")
 
     args = parser.parse_args()
     repo_root = find_repo_root(args.root)
@@ -951,6 +1111,9 @@ def main() -> int:
             args.limit,
             as_json=args.json,
             explain=args.explain,
+            backend=args.backend,
+            deep=args.deep,
+            rerank=args.rerank,
         )
     if args.cmd == "tree":
         return inspect_tree(repo_root, args.target)
@@ -993,6 +1156,28 @@ def main() -> int:
         if p.exists():
             print(p.read_text(encoding="utf-8"))
         return 0
+    if args.cmd == "conflicts":
+        p = repo_root / "wiki" / "CONFLICTS.md"
+        if p.exists():
+            print(p.read_text(encoding="utf-8"))
+        else:
+            from wiki_conflicts import render_conflicts_markdown
+            render_conflicts_markdown(repo_root)
+            print(p.read_text(encoding="utf-8"))
+        return 0
+    if args.cmd == "graph-report":
+        p = repo_root / "wiki" / "GRAPH_REPORT.md"
+        if p.exists():
+            print(p.read_text(encoding="utf-8"))
+        else:
+            print("ℹ️ Run `wiki_finalize.py` to generate `wiki/GRAPH_REPORT.md`.")
+        return 0
+    if args.cmd == "path":
+        return query_graph_path(repo_root, args.src, args.dst, max_hops=args.max_hops, include_ambiguous=args.include_ambiguous)
+    if args.cmd == "subgraph":
+        return query_graph_subgraph(repo_root, args.target, hops=args.hops, budget_kb=args.budget_kb, include_ambiguous=args.include_ambiguous)
+    if args.cmd == "raw-tree":
+        return query_raw_tree(repo_root, args.target)
     return 1
 
 

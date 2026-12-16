@@ -1,0 +1,17 @@
+[package]
+name = "t3x-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Single static CLI and Unix-socket inference daemon for stacks-t3x"
+
+[[bin]]
+name = "t3x"
+path = "src/main.rs"
+
+[dependencies]
+t3x-core = { path = "../t3x-core" }
+t3x-models = { path = "../t3x-models" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"] }

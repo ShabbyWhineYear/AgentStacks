@@ -1,10 +1,25 @@
 # Compiled Rust & Python artifacts
 /target/
+stacks-t3x/target/
+stacks-t3x/dist/
+stacks-t3x/**/*.t3x
+stacks-t3x/**/*.t3vb
 Cargo.lock
 __pycache__/
 *.py[cod]
 *$py.class
 .pytest_cache/
+.cache/
+
+# Local runtime search & vector indexes (auto-rebuilt locally; never commit binaries)
+wiki/.search-index.sqlite
+wiki/.search-index.sqlite-*
+wiki/.embeddings.npz
+wiki/.embeddings.json
+wiki/.t3x-bank.t3vb
+wiki/.t3x-bank.t3vb.*
+wiki/.t3x-bank.meta.json
+wiki/.tmp_*/
 
 # Raw study materials (books, videos, audio, temporary chunks)
 raw/**/*.pdf

@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/t3x-core",
+    "crates/t3x-models",
+    "crates/t3x-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

@@ -423,6 +423,17 @@ def render_dream_plan(
     print(
         f"• Active Wakeup Queue: {len(cands)} card(s) flagged | Zero-Read Routing Blindspots: {diag['zeroReadCount']} card(s)"
     )
+    try:
+        from wiki_fts import build_graph_health_report
+        g_rep = build_graph_health_report(repo_root)
+        tc = g_rep.get("trustCounts", {})
+        print(
+            f"• Graphify Health: edges={g_rep['totalEdges']} "
+            f"(EXTRACTED={tc.get('EXTRACTED', 0)}, INFERRED={tc.get('INFERRED', 0)}, AMBIGUOUS={tc.get('AMBIGUOUS', 0)}) | "
+            f"orphans={g_rep['orphanCount']} (see `wiki/GRAPH_REPORT.md`)"
+        )
+    except Exception:
+        pass
 
     if not cands and not diag["wantedGaps"]:
         print("\n😴 [ZERO-TOKEN SHORT-CIRCUIT] Library is 100% consolidated & verified. Stop here — spend 0 LLM tokens!")

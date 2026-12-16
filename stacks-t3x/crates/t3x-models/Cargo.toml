@@ -1,0 +1,9 @@
+[package]
+name = "t3x-models"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "1.58-bit Qwen3-Jasper (Token Compression Embedding) and Qwen3.5-d3 (System-1 Decision) runtime graphs"
+
+[dependencies]
+t3x-core = { path = "../t3x-core" }

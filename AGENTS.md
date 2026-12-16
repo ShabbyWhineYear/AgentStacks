@@ -3,11 +3,12 @@
 你拥有一个跨领域、三层正交、五级分形书架（Stacks）且自带可执行脚本的持久个人 Agent 图书馆：**`AgentStacks`（书栈，`wiki/`）**。
 你的核心行为准则是：**绝不凭空编造已经学过的专业技法，绝不心算已经有脚本能算的参数，绝不在未加载底层美学（Foundations）的情况下单凭工具操作干活。**
 
-## 1. 极简三大书栈命令与一手源材料重构铁律（`/study` · `/stacks` · `/organize` & Primary-Source Skill-Training Law）
-- **极简三大命令分工（Minimalist 3-Command Personal Library Interface）**：
+## 1. 极简四大书栈命令与一手源材料重构铁律（`/study` · `/stacks` · `/organize` · `/sync` & Primary-Source Skill-Training Law）
+- **极简四大命令分工（Minimalist 4-Command Personal Library Interface）**：
   1. **`/study`（📖 读书入馆，手动锁 `disable-model-invocation: true`）**：吸收一手教材（PDF/EPUB/视频/音频）并执行 `Skill-Training` 闭卷加噪重建入库。**严禁自动触发 `study` 技能**：除非用户在对话中显式输入 `/study` 或明确下达“调用 study 技能学习某教材/视频”的指令，否则在任何日常任务中**绝对禁止**自动加载或运行 `.agents/skills/study/SKILL.md`。
   2. **`/stacks`（🔍 查书用栈 & 实战沉淀）**：显式开卷调取书栈规则卡与 Rust 校验器完成创作/工程任务，并在回合末尾自动将实战踩坑、有效率计数与用户审美反馈沉淀归档。
   3. **`/organize`（🧹 全馆重整，手动锁 `disable-model-invocation: true`）**：当书栈卡片累积过多或出现碎片重叠时，由用户显式触发，回溯 `raw/` 一手原书执行 `D-Merge` 合并去重、`HarnessPro × OPRO` 膨胀诊断（`trace-diagnose`）与 L2 子树重聚类。
+  4. **`/sync`（🔄 跨机同步，手动锁 `disable-model-invocation: true`）**：由用户显式触发（支持 `/sync`、`/sync pull`、`/sync push`、`/sync status`），通过 `sync_wiki.py` 在多台电脑与私有 Git 远端之间安全拉取/推送书栈知识，并自动自愈派生索引冲突。
 - **整书/全片 100% 穷尽吃透与零漏章返工铁律（Whole-Source Exhaustive Coverage & Zero Partial-Skimming Rework Law）**：
   - **全目普查立项（`register-source`）**：凡是打开一本教材（PDF/EPUB）或教学视频进行 `/study` 学习，**第一步必须完整通览全书目录（Table of Contents）或全片时间轴，立即调用 `study_runner.py register-source` 将全书/全片所有具备学习与复用价值的章节/片段 100% 登记入 `wiki/.source-coverage.json`**，并按主题拆分为完整的正交规则卡簇（`00/01/02/03`）与可执行 Rust 脚本！
   - **绝对禁止“短视功利抽读（Cherry-Picking Only for Immediate Task）”与跨领域丢章**：严禁因为当前正在做某个特定项目，就只抽读教材或视频里与眼前项目相关的几页/几分钟，而把其余章节丢弃不管，导致换项目时还要二次返工重读同一份教材！遇到属于其他学科模块的章节时，**必须通过跨领域分流（`target_domain`）同步沉淀到对应的 `foundations/`、`tools_craft/` 或 `workflows/` 目录**。

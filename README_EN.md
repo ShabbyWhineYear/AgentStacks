@@ -26,13 +26,14 @@
 
 ---
 
-## 🎛️ Minimalist 3-Command Personal Library Interface (`/study` · `/stacks` · `/organize`)
+## 🎛️ Minimalist 4-Command Personal Library Interface (`/study` · `/stacks` · `/organize` · `/sync`)
 
-To eliminate CLI cognitive load and preserve your **Token-0 KV Prefix Cache**, `AgentStacks` exposes only **three intuitive commands**:
+To eliminate CLI cognitive load and preserve your **Token-0 KV Prefix Cache**, `AgentStacks` exposes only **four intuitive commands**:
 
 - **`/study` (📖 Ingest into Stacks)** — *Manual-Only Lock (`disable-model-invocation: true`)*: Exhaustively ingests primary-source textbooks/videos (`raw/`) via closed-book `Skill-Training` reconstruction (`Corrupt -> Forward -> Loss -> Reduce & Backward`).
 - **`/stacks` (🔍 Consult Stacks & Refine)** — *Explicit Library Consultation + Turn-End Refinement*: Performs dual-tier routing (`L0 -> L1 -> L2 Subtree`), `HarnessPro` Pareto bounded reads (`lite/medium/heavy`), Rust verifier checks (`verify-suite`), and deferred Turn-End experience persistence.
 - **`/organize` (🧹 Reorganize Stacks)** — *Manual-Only Lock (`disable-model-invocation: true`)*: Audits low-utility bloated cards (`trace-diagnose`), re-reads original `raw/` textbooks (`inspect-sources`), merges duplicate fragments (`D-Merge`), and re-clusters L2 subtrees.
+- **`/sync` (🔄 Cross-Machine Sync)** — *Manual-Only Lock (`disable-model-invocation: true`)*: Pulls/pushes your personal knowledge base across computers via `sync_wiki.py` with automatic derived-index rebase conflict healing.
 
 ---
 
@@ -40,12 +41,12 @@ To eliminate CLI cognitive load and preserve your **Token-0 KV Prefix Cache**, `
 
 The core `AgentStacks` engine is pure **Python 3 + Cargo Rust** and is **100% LLM- and IDE-agnostic**. Out of the box, [`wiki_finalize.py`](.agents/skills/study/scripts/wiki_finalize.py) automatically synchronizes the byte-pinned L0 Router across all four major agent harnesses:
 
-| Agent Harness / IDE | L0 Master Catalog (Auto-Synced) | Native Command / Skill Adapters (`/study` · `/stacks` · `/organize`) |
+| Agent Harness / IDE | L0 Master Catalog (Auto-Synced) | Native Command / Skill Adapters (`/study` · `/stacks` · `/organize` · `/sync`) |
 | :--- | :--- | :--- |
-| **Anthropic Claude Code (`claude`)** | [`CLAUDE.md`](CLAUDE.md) *(symlinked to `AGENTS.md` on POSIX)* | [`.claude/skills/`](.agents/skills/) *(symlink to `../.agents/skills`)* or [`.claude/commands/{study,stacks,organize}.md`](.claude/commands/) *(`--copy`)* |
-| **OpenAI Codex CLI (`codex`)** | [`AGENTS.md`](AGENTS.md) | [`.agents/skills/{study,stacks,organize}/SKILL.md`](.agents/skills/) + `agents/openai.yaml` *(manual-only invocation lock)* |
-| **Cursor IDE (`Cursor Agent`)** | [`.cursor/rules/agentstacks.mdc`](.cursor/rules/agentstacks.mdc) & [`AGENTS.md`](AGENTS.md) | [`.cursor/rules/{study,stacks,organize}.mdc`](.cursor/rules/) (`alwaysApply: false`) |
-| **Google Gemini CLI / Antigravity** | [`GEMINI.md`](GEMINI.md) *(symlinked to `AGENTS.md` on POSIX)* | [`.agents/skills/{study,stacks,organize}/SKILL.md`](.agents/skills/) |
+| **Anthropic Claude Code (`claude`)** | [`CLAUDE.md`](CLAUDE.md) *(symlinked to `AGENTS.md` on POSIX)* | [`.claude/skills/`](.agents/skills/) *(symlink to `../.agents/skills`)* or [`.claude/commands/{study,stacks,organize,sync}.md`](.claude/commands/) *(`--copy`)* |
+| **OpenAI Codex CLI (`codex`)** | [`AGENTS.md`](AGENTS.md) | [`.agents/skills/{study,stacks,organize,sync}/SKILL.md`](.agents/skills/) + `agents/openai.yaml` *(manual-only invocation lock)* |
+| **Cursor IDE (`Cursor Agent`)** | [`.cursor/rules/agentstacks.mdc`](.cursor/rules/agentstacks.mdc) & [`AGENTS.md`](AGENTS.md) | [`.cursor/rules/{study,stacks,organize,sync}.mdc`](.cursor/rules/) (`alwaysApply: false`) |
+| **Google Gemini CLI / Antigravity** | [`GEMINI.md`](GEMINI.md) *(symlinked to `AGENTS.md` on POSIX)* | [`.agents/skills/{study,stacks,organize,sync}/SKILL.md`](.agents/skills/) |
 
 > **One-Command Harness Sync (`link-harnesses`)**: Run `python3 .agents/skills/study/scripts/study_runner.py link-harnesses` for zero-drift POSIX symlinks (`CLAUDE.md` / `GEMINI.md` / `.claude/skills` / `.codex/skills`), pass `--copy` for Windows-safe regular files + `.claude/commands/*.md`, or pass `--check` to verify cross-harness parity and audit `~/.codex/skills` & `~/.claude/skills` for legacy shadowing.
 
@@ -105,9 +106,33 @@ python3 .agents/skills/study/scripts/study_runner.py retrieval-bench
 python3 .agents/skills/study/scripts/study_runner.py link-harnesses --check
 python3 .agents/skills/study/scripts/study_runner.py visualize --out scratch/agentstacks_viz.html
 python3 -m unittest discover -s .agents/skills/study/tests -v
+# 5. (Optional) One-command install of bare-metal Rust 1.58-bit `stacks-t3x` offline dense + rerank engine
+python3 .agents/skills/study/scripts/wiki_fts.py t3x install --repo ShabbyWhineYear/AgentStacks --tag v4.2.0
+./stacks-t3x/target/release/t3x bench-scale
 ```
 
 ---
+
+## ⚡ v4.2 Bare-Metal Rust 1.58-bit `stacks-t3x` × Milvus/Knowhere 1M Vector Scale × SAG2 v4.1 × `/sync`
+
+Engineered for **organically growing libraries from 200 to 1,000,000+ cards** with zero third-party Python dependencies and zero external crates in `t3x-core`:
+
+- **Bundled Bare-Metal 1.58-bit Rust Inference Engine ([`stacks-t3x/`](stacks-t3x/README.md) & [`wiki_t3x.py`](.agents/skills/study/scripts/wiki_t3x.py))**:
+  - Ships pure-Rust 1.58-bit Ternix kernels (`x86_64` AVX2 + deeply optimized **Apple Silicon ARM64 NEON**: 16-token 4-row unrolled LUT, `AtomicUsize` work-stealing, `thread_local!` zero-alloc, fused `SwiGLU/split2/split3`, `vdotq_s32 SDOT`, 16-col L1d-blocked GDN, and `sysctl` P-core QoS — **`2.13×–2.53×` faster on Apple M5**) plus embedded Rust tokenizers over Unix socket for offline **Jasper-600M (`186 MiB`)** dense recall and **d3-mini (`1.13 GiB`)** prefix-cached System-1 reranking (`R@1=90.0% / R@3=96.7% / MRR=0.938`, `p50=37–42 ms`).
+  - Supports pluggable remote HTTP overrides via `AGENTSTACKS_EMBED_URL` (with MRL `--dims` truncation) and `AGENTSTACKS_JEV_URL` (`/v1/systemone`, OpenAI `/v1/decisions`, `/v1/decide`).
+- **Milvus / Knowhere (Apache 2.0) Scale-Out Architecture ([`ann.rs`](stacks-t3x/crates/t3x-core/src/ann.rs))**:
+  - Ports **FWHT-RaBitQ** (4-bit asymmetric bitplane `AND + POPCNT`, `260 B/vec` = `33×` smaller than FP32) + DiskANN-style **`mmap` NVMe INT8 Stage-B rerank** + **`Growing / Sealed` segments** + **`BitsetView` 1-bit tombstones** — zero Vamana/HNSW graph rebuild pauses on organic writes:
+
+  | Corpus Size (`N × 2048-d`, Apple M5) | RaBitQ RAM | Stage-A RaBitQ (Top-128) | Stage-B INT8 (128) | Total Search | Recall@128 | Single-Card Insert |
+  | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+  | **10,000** | `2.5 MiB` | `0.49 ms` | `0.011 ms` | **`0.50 ms`** | `10/10` | `27.3 µs` |
+  | **100,000** | `24.8 MiB` | `0.86 ms` | `0.011 ms` | **`0.87 ms`** | `10/10` | `21.7 µs` |
+  | **1,000,000** | **`248.0 MiB`** | **`6.86 ms`** | `0.013 ms` | **`6.87 ms`** | **`10/10`** | **`11.2 µs`** |
+
+- **Incremental Contentless SQLite FTS5 v6, Indexed SQL BFS & SAG2 v4.1 ([`wiki_fts.py`](.agents/skills/study/scripts/wiki_fts.py))**:
+  - Uses SQLite `content='', contentless_delete=1` (auto-detected on SQLite ≥ 3.43) for `O(Δ)` incremental upserts (`1051 ms -> 9.2 ms` no-op, **114× speedup**), automatically promotes `>5,000`-card libraries off monolithic `.search-index.json`, replaces full-table edge scans in `path`/`subgraph` with indexed frontier SQL BFS, and adds Graphify `GRAPH_REPORT.md`, Anthropic `CONFLICTS.md`, PageIndex `raw_tree_index.py`, SAG2 sentence-co-occurrence Hop-2 expansion, and local `<1 ms` Cholesky DPP diversity reranking.
+- **Cross-Machine `/sync` Skill ([`sync_wiki.py`](.agents/skills/study/scripts/sync_wiki.py)) & One-Command `t3x install`**:
+  - Pull/push personal wikis across machines with automatic derived-index rebase healing, and install verified Release weights in one command (`--mirror github|modelscope`, `--embed-only`).
 
 ## 🧹 v3.4 Empirical Telemetry Closure, Gotcha Scope Caps & Lossless ACE Reconciliation
 
@@ -166,7 +191,9 @@ python3 -m unittest discover -s .agents/skills/study/tests -v
 | **Prime Agent & Verifiers** ([`PrimeIntellect-ai/prime-agent`](https://github.com/PrimeIntellect-ai/prime-agent)) | Prime Intellect | Immutable base (`INSTRUCTIONS.md`) vs. evolving supplemental state, trajectory refinement & Cargo Rust Verifier Suite |
 | **PenguinHarness** ([`Prism-Shadow/penguin-harness`](https://github.com/Prism-Shadow/penguin-harness)) | Prism-Shadow | `ACE` efficacy telemetry, `AWM` parameterized workflows, `OPRO` (`arXiv:2309.03409`) utility-per-KB scoring & single-hypothesis edits |
 | **Ponytail** ([`DietrichGebert/ponytail`](https://github.com/DietrichGebert/ponytail)) | Dietrich Gebert | 5-level `Wiki Reuse Decision Ladder`, zero-dependency Python `stdlib-first` engine, mandatory `[Wiki Trace]` self-reporting footer & multi-harness packaging |
-| **SAG-Wiki (`SAG2`)** ([`Zleap-AI/SAG-Wiki`](https://github.com/Zleap-AI/SAG-Wiki)) | Zleap-AI | Query-time `Phase 2: Zero-LLM 2-Hop Dynamic Bridge-Term Expansion` (extracting high-IDF bridge hyperedges from Hop-1 seed cards for multi-hop recall) |
+| **SAG-Wiki (`SAG2`)** ([`Zleap-AI/SAG-Wiki`](https://github.com/Zleap-AI/SAG-Wiki)) | Zleap-AI | Contentless FTS5 optimization, sentence-co-occurrence Hop-2 bridge expansion, local Cholesky DPP diversity reranking & anti-attribution System-1 scoring |
+| **Milvus & Knowhere** ([`zilliztech/knowhere`](https://github.com/zilliztech/knowhere)) | Zilliz (Apache 2.0) | `FWHT-RaBitQ` 1-bit randomized orthogonal quantization, DiskANN-style `mmap` Stage-B INT8 reranking, `Growing/Sealed` segments & `BitsetView` tombstones |
+| **Graphify & PageIndex** | Graphify / VectifyAI | Tri-state edge trust audit (`EXTRACTED / INFERRED / AMBIGUOUS` + impact BFS) & vectorless hierarchical `raw/` textbook TOC trees |
 | **OpenWiki (`OKF v0.2`)** | LangChain | Deterministic `wiki_finalize.py` compiler & SHA-256 Grounded Claims evidence anchoring |
 
 ## 📄 License

@@ -26,15 +26,16 @@
 
 ---
 
-## 🎛️ 极简三大书栈命令（Minimalist 3-Command Interface）
+## 🎛️ 极简四大书栈命令（Minimalist 4-Command Interface）
 
-为了杜绝复杂的 CLI 命令心智负担，并保护日常对话的 **KV 前缀缓存（Prompt Cache）**，`AgentStacks` 对用户只暴露**三个直观的个人图书馆技能命令**：
+为了杜绝复杂的 CLI 命令心智负担，并保护日常对话的 **KV 前缀缓存（Prompt Cache）**，`AgentStacks` 对用户只暴露**四个直观的个人图书馆技能命令**：
 
 | 命令 | 图书馆角色 | 触发策略与前缀缓存保护 | 核心工作流 |
 | :--- | :--- | :--- | :--- |
 | **`/study`**<br>*(📖 读书入馆)* | **采编与闭卷内化** | **手动锁 (`disable-model-invocation: true`)**<br>仅在用户显式输入 `/study` 时激活，日常任务零上下文占用 | 全书目录扫描 $\rightarrow$ 提取大师原稿 $\rightarrow$ `Corrupt` 加噪题干 $\rightarrow$ `Closed-Book Forward` 闭卷默写 $\rightarrow$ `Loss` 算残差 $\rightarrow$ 提炼定量规则卡与 Rust 校验器 |
 | **`/stacks`**<br>*(🔍 查书用栈)* | **开卷借阅与实战沉淀** | **显式调用 `/stacks` + 常驻轻量护栏**<br>合并原检索与 `wiki-refine`，所有写盘统一推迟至回合末尾（Turn-End） | `L0 -> L1 -> L2 Subtree` 跨层双路由 $\rightarrow$ `HarnessPro` 帕累托三档借阅（`lite/medium/heavy`） $\rightarrow$ `verify-suite` 校验 $\rightarrow$ 回合末尾自动归档踩坑与 ACE 计数 |
 | **`/organize`**<br>*(🧹 全馆重整)* | **馆藏去重与重构** | **手动锁 (`disable-model-invocation: true`)**<br>仅在用户显式输入 `/organize` 时激活，替代原 `wiki-lint` | `trace-diagnose` 膨胀卡片审计 $\rightarrow$ `inspect-sources` 回溯 `raw/` 一手原书 $\rightarrow$ `D-Merge` 合并碎片卡 $\rightarrow$ L2 子树重聚类与断言对账 |
+| **`/sync`**<br>*(🔄 跨机同步)* | **多端藏书流转** | **手动锁 (`disable-model-invocation: true`)**<br>仅在用户显式输入 `/sync` 时激活 | `sync_wiki.py` 安全拉取/推送多机私有库，自动自愈派生索引（`.search-index.json`、`index.md` 等）Rebase 冲突 |
 
 ---
 
@@ -42,12 +43,12 @@
 
 `AgentStacks` 的核心检索引擎与学习编译器基于标准 **Python 3 + Rust (`Cargo`)** 构建，**100% 跨模型、跨 IDE 通用**。仓库内置了四大主流 Agent 工具的原生规则入口与斜杠命令适配器，并且 [`wiki_finalize.py`](.agents/skills/study/scripts/wiki_finalize.py) 会自动保持四端 `L0` 路由表字节级同步（同样享受 `write_text_if_changed` 前缀缓存保活保护）：
 
-| Agent 终端 / IDE | L0 常驻总馆目录（自动同步） | 三大命令（`/study` · `/stacks` · `/organize`）原生适配路径 | 使用方式 |
+| Agent 终端 / IDE | L0 常驻总馆目录（自动同步） | 四大命令（`/study` · `/stacks` · `/organize` · `/sync`）原生适配路径 | 使用方式 |
 | :--- | :--- | :--- | :--- |
-| **Anthropic Claude Code** (`claude`) | [`CLAUDE.md`](CLAUDE.md)<br>*(macOS/Linux 自动软链至 `AGENTS.md`)* | [`.claude/skills/`](.agents/skills/) *（软链至 `../.agents/skills`）*<br>或 [`.claude/commands/{study,stacks,organize}.md`](.claude/commands/) *(`--copy` 模式)* | 在 Claude Code 中直接输入 `/study <路径>`、`/stacks <任务>`、`/organize` |
-| **OpenAI Codex CLI** (`codex`) | [`AGENTS.md`](AGENTS.md) | [`.agents/skills/{study,stacks,organize}/SKILL.md`](.agents/skills/)<br>+ `agents/openai.yaml` *(手动触发锁)* | 原生识别 `AGENTS.md` 与 `.agents/skills/`（及 `.codex/skills` 软链），直接输入 `$study` / `/study`、`/stacks`、`/organize` |
-| **Cursor IDE** (`Cursor Agent`) | [`.cursor/rules/agentstacks.mdc`](.cursor/rules/agentstacks.mdc)<br>+ [`AGENTS.md`](AGENTS.md) | [`.cursor/rules/{study,stacks,organize}.mdc`](.cursor/rules/)<br>*(按需挂载 `alwaysApply: false`)* | 在 Cursor Chat 中输入 `@study` / `/study`、`@stacks` / `/stacks`、`@organize` / `/organize` |
-| **Google Gemini CLI / Antigravity** | [`GEMINI.md`](GEMINI.md)<br>*(macOS/Linux 自动软链至 `AGENTS.md`)* | [`.agents/skills/{study,stacks,organize}/SKILL.md`](.agents/skills/) | 直接输入 `/study <路径>`、`/stacks <任务>`、`/organize` |
+| **Anthropic Claude Code** (`claude`) | [`CLAUDE.md`](CLAUDE.md)<br>*(macOS/Linux 自动软链至 `AGENTS.md`)* | [`.claude/skills/`](.agents/skills/) *（软链至 `../.agents/skills`）*<br>或 [`.claude/commands/{study,stacks,organize,sync}.md`](.claude/commands/) *(`--copy` 模式)* | 在 Claude Code 中直接输入 `/study`、`/stacks`、`/organize`、`/sync` |
+| **OpenAI Codex CLI** (`codex`) | [`AGENTS.md`](AGENTS.md) | [`.agents/skills/{study,stacks,organize,sync}/SKILL.md`](.agents/skills/)<br>+ `agents/openai.yaml` *(手动触发锁)* | 原生识别 `AGENTS.md` 与 `.agents/skills/`（及 `.codex/skills` 软链），直接输入 `$study` / `/study`、`/stacks`、`/organize`、`/sync` |
+| **Cursor IDE** (`Cursor Agent`) | [`.cursor/rules/agentstacks.mdc`](.cursor/rules/agentstacks.mdc)<br>+ [`AGENTS.md`](AGENTS.md) | [`.cursor/rules/{study,stacks,organize,sync}.mdc`](.cursor/rules/)<br>*(按需挂载 `alwaysApply: false`)* | 在 Cursor Chat 中输入 `@study` / `/study`、`@stacks` / `/stacks`、`@organize` / `/organize`、`@sync` / `/sync` |
+| **Google Gemini CLI / Antigravity** | [`GEMINI.md`](GEMINI.md)<br>*(macOS/Linux 自动软链至 `AGENTS.md`)* | [`.agents/skills/{study,stacks,organize,sync}/SKILL.md`](.agents/skills/) | 直接输入 `/study`、`/stacks`、`/organize`、`/sync` |
 
 > **一键同步多端 Harness 适配器（Symlink / `--copy` / `--check`）**：
 > - macOS / Linux（推荐 POSIX 软链零漂移模式）：`python3 .agents/skills/study/scripts/study_runner.py link-harnesses`
@@ -153,8 +154,8 @@ python3 .agents/skills/study/scripts/scaffold_domains.py \
   --desc "BRDF 光照模型、SDF 距离场数学与实时程序化噪声公理。"
 ```
 
-### 3. 日常只需记住三大命令：`/study` · `/stacks` · `/organize`
-将你需要学习的 PDF/EPUB 教材或视频放入 `raw/<tier>/<domain>/`，在支持 `GEMINI.md` 与 `.agents/skills/` 的 Agent 环境中直接使用三大命令：
+### 3. 日常只需记住四大命令：`/study` · `/stacks` · `/organize` · `/sync`
+将你需要学习的 PDF/EPUB 教材或视频放入 `raw/<tier>/<domain>/`，在支持 `GEMINI.md` / `AGENTS.md` 与 `.agents/skills/` 的 Agent 环境中直接使用四大命令：
 
 ```text
 # 1. 📖 读书入馆：全量吸收一本新教材或视频课程
@@ -165,6 +166,23 @@ python3 .agents/skills/study/scripts/scaffold_domains.py \
 
 # 3. 🧹 全馆重整：当卡片变多或出现重复时，回溯 raw/ 一手原书合并去重并重整子树
 /organize 重新整理 visual_aesthetics 模块的书栈卡片
+
+# 4. 🔄 跨机同步：在多台电脑之间拉取/推送私有书栈并自动修复派生索引冲突
+/sync
+```
+
+### 4. *(可选)* 一键安装内置裸金属 Rust 1.58-bit `stacks-t3x` 离线检索引擎
+克隆仓库后如需开启**纯离线语义向量召回（Jasper-600M, 186 MiB）+ System-1 精排与零幻觉拒答（d3-mini, 1.13 GiB）**，运行一条命令即可自动从 GitHub Releases（或 ModelScope 镜像）拉取校验权重、原生编译并建库（零 `pip` 依赖）：
+
+```bash
+# 从 GitHub Releases 安装双模型 + 原生 SIMD 编译 + 同步本地向量库
+python3 .agents/skills/study/scripts/wiki_fts.py t3x install --repo ShabbyWhineYear/AgentStacks --tag v4.2.0
+
+# 仅安装 186 MiB 向量召回模型（跳过 1.13 GiB d3-mini）
+python3 .agents/skills/study/scripts/wiki_fts.py t3x install --repo ShabbyWhineYear/AgentStacks --tag v4.2.0 --embed-only
+
+# 测试本机 1 万 / 10 万 / 100 万 × 2048 维 FWHT-RaBitQ 召回速度与内存
+./stacks-t3x/target/release/t3x bench-scale
 ```
 
 <details>
@@ -223,6 +241,29 @@ python3 .agents/skills/study/scripts/study_runner.py record-gap --domain <tier/d
 </details>
 
 ---
+
+## ⚡ v4.2 升级：内置裸金属 Rust 1.58-bit `stacks-t3x` × Milvus/Knowhere 百万卡引擎 × SAG2 v4.1 × `/sync`
+
+面向 **从数百卡到 100 万卡有机增长** 的个人与团队知识库，全面升级底层存储、向量召回、精排与跨机同步基础设施（**零第三方 Python 依赖，Rust `t3x-core` 零外部 Crate**）：
+
+- **内置裸金属 1.58-bit Rust 推理引擎（[`stacks-t3x/`](stacks-t3x/README.md) + [`wiki_t3x.py`](.agents/skills/study/scripts/wiki_t3x.py)）**：
+  - 集成自研纯 Rust 1.58-bit Ternix 引擎与内置 Rust HuggingFace Tokenizer，通过本地 Unix Socket 常驻运行 **Jasper-600M（186 MiB 语义向量塔）** 与 **d3-mini（1.13 GiB System-1 精排与零幻觉拒答塔）**。
+  - **Apple Silicon 深度 NEON 加速**：16-token 4-row 展开 NEON Triplet LUT + `AtomicUsize` 动态窃取 + `thread_local!` 零分配 + 融合 `SwiGLU/split2/split3` + ARMv8.2-A `vdotq_s32` (`SDOT`) + 16 列 L1d 分块 Gated DeltaNet + `sysctl` P-core QoS（Apple M5 实测提速 **`2.13×–2.53×`**，离线 30 题盲测达 **`R@1=90.0% / R@3=96.7% / MRR=0.938`**，`p50=37–42ms`）。
+  - 保留热插拔 HTTP 覆盖通道：设置 `AGENTSTACKS_EMBED_URL`（支持 MRL `--dims` 维度裁剪）与 `AGENTSTACKS_JEV_URL`（兼容 `/v1/systemone`、OpenAI `/v1/decisions` 与 `/v1/decide`）即可无缝切换至远程 GPU 推理服务。
+- **移植 Milvus / Knowhere（Apache 2.0）百万卡有机增长向量引擎（[`ann.rs`](stacks-t3x/crates/t3x-core/src/ann.rs)）**：
+  - **FWHT-RaBitQ + DiskANN `mmap` 两阶段精排 + `Growing/Sealed` + `BitsetView` 墓碑**：专为“从少量卡逐日累加至百万卡”打造，彻底避免 HNSW/Vamana 图结构在增删改时的重建停顿与内存爆炸：
+
+  | 卡片规模 (`N × 2048-d`, Apple M5) | RaBitQ 常驻内存 | Stage-A RaBitQ (Top-128) | Stage-B INT8 (128) | 向量召回总耗时 | Recall@128 | 单卡增量写入 |
+  | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+  | **10,000** | `2.5 MiB` (`260 B/vec`) | `0.49 ms` | `0.011 ms` | **`0.50 ms`** | `10/10` | `27.3 µs` |
+  | **100,000** | `24.8 MiB` (`260 B/vec`) | `0.86 ms` | `0.011 ms` | **`0.87 ms`** | `10/10` | `21.7 µs` |
+  | **1,000,000** | **`248.0 MiB`** (`33×` 压缩) | **`6.86 ms`** | `0.013 ms` | **`6.87 ms`** | **`10/10`** | **`11.2 µs`** |
+
+- **SQLite FTS5 v6 增量 Upsert、索引化 SQL BFS 与 SAG2 v4.1（[`wiki_fts.py`](.agents/skills/study/scripts/wiki_fts.py)）**：
+  - 采用无内容表 `content='', contentless_delete=1`（SQLite ≥ 3.43 自动启用，旧版优雅降级）实现按 `row_sig` 差量增删改（无改动重建 `1051ms -> 9.2ms`，**114× 提速**）；超过 `5,000` 卡自动脱 `.search-index.json` 切换至 SQLite FTS5 + RaBitQ。
+  - 重写 `wiki_query.py path` 与 `subgraph` 为基于 `idx_edges_src`/`idx_edges_dst` 的分层索引 SQL BFS，消除百万边全表扫描；新增 Graphify 三态边健康报告（`wiki/GRAPH_REPORT.md`）、Anthropic 冲突账本（[`wiki_conflicts.py`](.agents/skills/study/scripts/wiki_conflicts.py)）、原书 PageIndex 目录索引（[`raw_tree_index.py`](.agents/skills/study/scripts/raw_tree_index.py)）以及 SAG2 句子共现 Hop-2 扩召回 + 本地 Cholesky DPP 多样性重排。
+- **跨机同步技能 `/sync`（[`sync_wiki.py`](.agents/skills/study/scripts/sync_wiki.py) + [`.agents/skills/sync/SKILL.md`](.agents/skills/sync/SKILL.md)）**：
+  - 在多台设备之间一键拉取/推送书栈知识库，遇到纯派生索引冲突自动 `wiki_finalize.py` 秒愈，核心卡片并发编辑则强制语义保真合并。
 
 ## 🧹 v3.4 升级：实战遥测闭环硬化、Gotcha 作用域隔离限高与 ACE 账本无损对账
 
@@ -298,7 +339,9 @@ python3 .agents/skills/study/scripts/study_runner.py record-gap --domain <tier/d
 | **Prime Agent & Verifiers** ([`PrimeIntellect-ai/prime-agent`](https://github.com/PrimeIntellect-ai/prime-agent)) | Prime Intellect | 不可变基座（`INSTRUCTIONS.md`）与补充状态分离、`/refine` 轨迹沉淀、Cargo Rust 可执行校验器套件 |
 | **PenguinHarness** ([`Prism-Shadow/penguin-harness`](https://github.com/Prism-Shadow/penguin-harness)) | Prism-Shadow | `ACE` 有效率账本、`AWM` 参数化工作流记忆、`OPRO` (`arXiv:2309.03409`) 单位体积效用评分与单假设原子修订 |
 | **Ponytail** ([`DietrichGebert/ponytail`](https://github.com/DietrichGebert/ponytail)) | Dietrich Gebert | 5 级书栈最小新造优先复用决策阶梯（`The Wiki Reuse Ladder`）、Python 标准库零依赖优先（`Stdlib-First`）、强制尾部追溯审计签名（`[Wiki Trace]`）与多端 Agent 规则分发 |
-| **SAG-Wiki (`SAG2`)** ([`Zleap-AI/SAG-Wiki`](https://github.com/Zleap-AI/SAG-Wiki)) | Zleap-AI | 查询期两跳动态超边桥接扩召回（`Phase 2: Zero-LLM 2-Hop Dynamic Bridge-Term Expansion`）：从 Hop-1 种子卡自动提取高 IDF 桥接词跨卡片扩召回 |
+| **SAG-Wiki (`SAG2`)** ([`Zleap-AI/SAG-Wiki`](https://github.com/Zleap-AI/SAG-Wiki)) | Zleap-AI | 无内容 FTS5 优化、句子共现两跳桥接扩召回、本地 Cholesky DPP 多样性重排与反归因 System-1 精排契约 |
+| **Milvus & Knowhere** ([`zilliztech/knowhere`](https://github.com/zilliztech/knowhere)) | Zilliz (Apache 2.0) | `FWHT-RaBitQ` 1-bit 随机正交量化、DiskANN `mmap` 两阶段 SSD 精排、`Growing/Sealed` 分段与 `BitsetView` 墓碑位图 |
+| **Graphify & PageIndex** | Graphify / VectifyAI | 三态信任边图谱审计（`EXTRACTED / INFERRED / AMBIGUOUS` + 影响半径 BFS）与 `raw/` 原书无向量分层章节目录索引 |
 | **OpenWiki (`OKF v0.2`)** | LangChain | 确定性 `wiki_finalize.py` 编译器、SHA-256 Grounded Claims 证据锚定与过期断言对账 |
 
 ## 📄 开源协议

@@ -1,0 +1,7 @@
+interface:
+  display_name: "Sync (跨机同步)"
+  short_description: "Cross-machine Git pull/push/sync for AgentStacks LLM-Wiki with automatic derived-index conflict healing"
+  default_prompt: "Use $sync to pull latest AgentStacks wiki updates from GitHub and push local knowledge changes safely."
+
+policy:
+  allow_implicit_invocation: false

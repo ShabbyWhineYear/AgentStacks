@@ -1,0 +1,14 @@
+/target
+/work
+/dist
+*.t3x
+*.t3vb
+*.bin
+*.safetensors
+*.pt
+*.pth
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+SHA256SUMS.txt

@@ -381,7 +381,7 @@ class TestQueryAndTelemetry(EngineTestCase):
         self.assertIn("va-oklab-hdr-tone-mapping", out)
 
     def test_link_harnesses_copy_and_symlink_modes(self) -> None:
-        for skill in ("study", "stacks", "organize"):
+        for skill in ("study", "stacks", "organize", "sync"):
             dst = self.sb.root / ".agents" / "skills" / skill
             dst.mkdir(parents=True, exist_ok=True)
             shutil.copy2(FRAMEWORK_ROOT / ".agents" / "skills" / skill / "SKILL.md", dst / "SKILL.md")

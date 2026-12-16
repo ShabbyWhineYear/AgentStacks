@@ -1151,6 +1151,10 @@ def _format_hit_line(rank: int, item: dict[str, Any], explain: bool = False) -> 
     ]
     if item["matchedRules"]:
         lines.append(f"   Matched Rules: {' | '.join(item['matchedRules'])}")
+    if item.get("evidenceExcerpt"):
+        lines.append(f"   📌 Evidence ({anchor or '#overview'}): {item['evidenceExcerpt'][:200]}")
+    if item.get("jevProb") is not None:
+        lines.append(f"   ⚖️ Jev/d3 Confidence: P(match)={item['jevProb']:.4f}")
     if explain:
         ch = item["channels"]
         lines.append(
@@ -1158,6 +1162,445 @@ def _format_hit_line(rank: int, item: dict[str, Any], explain: bool = False) -> 
             f"Concept={ch['concept']:.1f}, GraphWalk={ch['graphWalk']:.1f}, 2-Hop={ch['hop2']:.1f}"
         )
     return "\n".join(lines)
+
+
+def _to_jev_candidates(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    pool: list[dict[str, Any]] = []
+    for it in items:
+        c = it["card"]
+        pool.append({
+            "id": it["id"],
+            "title": c.get("title", ""),
+            "tier": c.get("tier", ""),
+            "domain": c.get("domain", ""),
+            "description": c.get("description", ""),
+            "bestSection": {"excerpt": it.get("evidenceExcerpt", "")},
+        })
+    return pool
+
+
+def _enrich_with_fts_and_services(
+    repo_root: Path,
+    query: str,
+    payload: dict[str, Any],
+    tier_filter: str | None,
+    domain_filter: str | None,
+    limit: int,
+    backend: str,
+    deep: bool,
+    rerank: bool,
+) -> dict[str, Any]:
+    """Attach SQLite FTS5 section evidence, Embedding RRF, full 2-round SAG2 Hop-2/Reassessment, Jev batching, and DPP."""
+    from wiki_fts import (
+        fetch_card_first_sections,
+        query_embed_service_top_k,
+        query_fts_cards_and_sections,
+        rank_dpp_local,
+        rerank_with_jev_service,
+        sag2_prf_hop2_expand,
+    )
+
+    fts_res = query_fts_cards_and_sections(
+        repo_root,
+        query=query,
+        tier_filter=tier_filter,
+        domain_filter=domain_filter,
+        limit=max(limit * 3, 25),
+    )
+    sec_by_card = fts_res.get("sectionsByCard", {})
+
+    # Optional Stage-1B dense embedding recall (auto-active if AGENTSTACKS_EMBED_URL & .embeddings.npz exist)
+    emb_res = query_embed_service_top_k(repo_root, query, top_k=max(limit * 3, 25))
+    payload["embedInfo"] = {
+        "active": bool(emb_res.get("available")),
+        "model": emb_res.get("model", ""),
+        "dim": emb_res.get("dim", 0),
+        "latencyMs": emb_res.get("latencyMs", 0.0),
+    }
+
+    def _is_strong_embed_hit(h: dict[str, Any], high: bool = False) -> bool:
+        if "z" in h:
+            return float(h["z"]) >= (2.45 if high else 1.5)
+        return float(h.get("sim", 0.0)) >= (0.65 if high else 0.35)
+
+    if backend == "fts":
+        # Pure SQLite FTS5 path (+ optional Embedding RRF) for 10,000+ card scale
+        fts_cards = fts_res.get("cards", [])
+        if emb_res.get("available"):
+            emb_hits = [h for h in emb_res.get("hits", [])[:12] if _is_strong_embed_hit(h, high=False)]
+            rrf: dict[str, float] = {}
+            by_id: dict[str, dict[str, Any]] = {c["id"]: c for c in fts_cards}
+            for rk, c in enumerate(fts_cards[:15], 1):
+                rrf[c["id"]] = rrf.get(c["id"], 0.0) + 1.0 / (12.0 + rk)
+            emb_only_ids = [h["id"] for h in emb_hits if h["id"] not in by_id]
+            if emb_only_ids:
+                import sqlite3
+                from wiki_fts import ensure_sqlite_fts
+
+                conn = sqlite3.connect(str(ensure_sqlite_fts(repo_root)))
+                conn.row_factory = sqlite3.Row
+                placeholders = ",".join("?" for _ in emb_only_ids)
+                for r in conn.execute(f"SELECT * FROM cards WHERE id IN ({placeholders})", emb_only_ids):
+                    if tier_filter and r["tier"] != tier_filter:
+                        continue
+                    if domain_filter and r["domain"] != domain_filter:
+                        continue
+                    by_id[r["id"]] = {
+                        "id": r["id"],
+                        "title": r["title"],
+                        "tier": r["tier"],
+                        "domain": r["domain"],
+                        "subtree": r["subtree"],
+                        "abstractionLevel": r["abstraction_level"],
+                        "relPath": r["rel_path"],
+                        "status": r["status"],
+                        "description": r["description"],
+                        "patterns": json.loads(r["patterns_json"] or "[]"),
+                        "scripts": json.loads(r["scripts_json"] or "[]"),
+                        "aceHelpful": r["ace_helpful"],
+                        "aceHarmful": r["ace_harmful"],
+                        "ftsScore": 0.0,
+                        "bestSection": sec_by_card.get(r["id"]),
+                    }
+                conn.close()
+            z_gap = (
+                (float(emb_hits[0].get("z", 0.0)) - float(emb_hits[1].get("z", 0.0)))
+                if len(emb_hits) >= 2 and "z" in emb_hits[0] and "z" in emb_hits[1]
+                else 0.0
+            )
+            for rk, h in enumerate(emb_hits, 1):
+                if h["id"] in by_id:
+                    emb_w = 1.15 if _is_strong_embed_hit(h, high=True) else 0.90
+                    if rk == 1 and float(h.get("z", 0.0)) >= 3.2 and z_gap >= 0.45:
+                        emb_w += 0.95  # clear cross-lingual / semantic outlier bullseye
+                    rrf[h["id"]] = rrf.get(h["id"], 0.0) + emb_w / (12.0 + rk)
+            fts_cards = [by_id[cid] for cid, _ in sorted(rrf.items(), key=lambda x: x[1], reverse=True)]
+            for c in fts_cards:
+                c["ftsScore"] = round(rrf[c["id"]] * 1000.0, 2)
+
+        items = []
+        for c in fts_cards[: max(limit, 20)]:
+            sec = c.get("bestSection") or sec_by_card.get(c["id"])
+            anchor = f"#{sec['slug']}" if sec and sec.get("slug") else ""
+            lr = sec.get("lineRange") if sec else None
+            line_info = f" (L{lr[0]}-{lr[1]})" if lr and len(lr) == 2 else ""
+            items.append({
+                "id": c["id"],
+                "card": c,
+                "score": float(c.get("ftsScore", 0.0)),
+                "baseScore": float(c.get("ftsScore", 0.0)),
+                "scopeExcluded": False,
+                "badges": ["⚡SQLite-FTS5"],
+                "bestAnchor": anchor,
+                "bestLineInfo": line_info,
+                "evidenceExcerpt": (sec.get("excerpt", "") if sec else ""),
+                "matchedRules": [],
+                "channels": {"bm25f": float(c.get("ftsScore", 0.0)), "concept": 0.0, "graphWalk": 0.0, "hop2": 0.0},
+            })
+        payload = {
+            "query": query,
+            "backend": "fts",
+            "ftsLatencyMs": fts_res.get("latencyMs", 0.0),
+            "embedInfo": payload["embedInfo"],
+            "tokens": [],
+            "matchedSubtrees": [],
+            "conceptExpansions": [],
+            "hop2Bridges": [],
+            "primaryResults": items,
+            "synergyResults": [],
+            "results": items,
+            "oneHopClosure": [],
+            "boundVerifiers": [],
+        }
+    else:
+        payload["backend"] = "hybrid"
+        payload["ftsLatencyMs"] = fts_res.get("latencyMs", 0.0)
+        for it in payload.get("results", []):
+            sec = sec_by_card.get(it["id"])
+            if sec:
+                if not it.get("bestAnchor") and sec.get("slug"):
+                    it["bestAnchor"] = f"#{sec['slug']}"
+                    lr = sec.get("lineRange")
+                    if lr and len(lr) == 2:
+                        it["bestLineInfo"] = f" (L{lr[0]}-{lr[1]})"
+                it["evidenceExcerpt"] = sec.get("excerpt", "")
+
+        # Merge dense embedding hits via distribution-invariant z-score RRF (cross-lingual rescue + dual boost)
+        if emb_res.get("available"):
+            emb_hits = [h for h in emb_res.get("hits", [])[:12] if _is_strong_embed_hit(h, high=False)]
+            by_id_hyb: dict[str, dict[str, Any]] = {it["id"]: it for it in payload.get("results", [])}
+            rrf_hyb: dict[str, float] = {}
+            for rk, it in enumerate(payload.get("results", [])[:15], 1):
+                rrf_hyb[it["id"]] = rrf_hyb.get(it["id"], 0.0) + 1.0 / (12.0 + rk)
+
+            emb_extra = [h for h in emb_hits[:12] if h["id"] not in by_id_hyb]
+            if emb_extra:
+                import sqlite3
+                from wiki_fts import ensure_sqlite_fts
+
+                conn = sqlite3.connect(str(ensure_sqlite_fts(repo_root)))
+                conn.row_factory = sqlite3.Row
+                for h in emb_extra:
+                    r = conn.execute("SELECT * FROM cards WHERE id = ?", (h["id"],)).fetchone()
+                    if not r:
+                        continue
+                    if tier_filter and r["tier"] != tier_filter:
+                        continue
+                    if domain_filter and r["domain"] != domain_filter:
+                        continue
+                    sec = sec_by_card.get(r["id"])
+                    c = {
+                        "id": r["id"],
+                        "title": r["title"],
+                        "tier": r["tier"],
+                        "domain": r["domain"],
+                        "subtree": r["subtree"],
+                        "abstractionLevel": r["abstraction_level"],
+                        "relPath": r["rel_path"],
+                        "status": r["status"],
+                        "description": r["description"],
+                        "patterns": json.loads(r["patterns_json"] or "[]"),
+                        "aceHelpful": r["ace_helpful"],
+                        "aceHarmful": r["ace_harmful"],
+                    }
+                    new_it = {
+                        "id": c["id"],
+                        "card": c,
+                        "score": 0.0,
+                        "baseScore": round(float(h["sim"]) * 50.0, 2),
+                        "scopeExcluded": False,
+                        "badges": [f"🧲Embed:{h['sim']:.2f}"],
+                        "bestAnchor": f"#{sec['slug']}" if sec and sec.get("slug") else "",
+                        "bestLineInfo": "",
+                        "evidenceExcerpt": (sec.get("excerpt", "") if sec else ""),
+                        "matchedRules": [],
+                        "channels": {"bm25f": 0.0, "concept": 0.0, "graphWalk": 0.0, "hop2": 0.0},
+                    }
+                    by_id_hyb[c["id"]] = new_it
+                    payload["results"].append(new_it)
+                conn.close()
+
+            z_gap_hyb = (
+                (float(emb_hits[0].get("z", 0.0)) - float(emb_hits[1].get("z", 0.0)))
+                if len(emb_hits) >= 2 and "z" in emb_hits[0] and "z" in emb_hits[1]
+                else 0.0
+            )
+            for rk, h in enumerate(emb_hits, 1):
+                cid = h["id"]
+                if cid not in by_id_hyb:
+                    continue
+                sim = float(h["sim"])
+                emb_w = 1.15 if _is_strong_embed_hit(h, high=True) else 0.90
+                if rk == 1 and float(h.get("z", 0.0)) >= 3.2 and z_gap_hyb >= 0.45:
+                    emb_w += 0.95  # clear cross-lingual / semantic outlier bullseye
+                rrf_hyb[cid] = rrf_hyb.get(cid, 0.0) + emb_w / (12.0 + rk)
+                badge = f"🧲Embed:{sim:.2f}"
+                if _is_strong_embed_hit(h, high=True) and badge not in by_id_hyb[cid]["badges"]:
+                    by_id_hyb[cid]["badges"].append(badge)
+
+            for it in payload["results"]:
+                it["score"] = round(rrf_hyb.get(it["id"], 0.0) * 1000.0, 2)
+            payload["results"].sort(key=lambda x: x["score"], reverse=True)
+
+    # Lock Stage-1 Top-5 BM25/Hybrid protected slots (`sag2.py:985`) before any multi-hop mutation
+    protected_items = list(payload.get("results", [])[:5])
+    protected_ids = [it["id"] for it in protected_items]
+    payload["protectedIds"] = protected_ids
+    payload["dppApplied"] = False
+
+    jev_live = False
+    jev_total_ms = 0.0
+    jev_rounds = 0
+    jev_model = ""
+    jev_reason = ""
+    jev_max_p: float | None = None
+    jev_r0_max_p: float | None = None
+    jev_abstain = False
+    prior_evidence: list[dict[str, Any]] = []
+
+    # Round 0: Batched Shared-State Jev / d3-mini scoring on Stage-1 pool (`--rerank` or `--deep`)
+    # Dual-Anchor guarantee: ensure Top-3 dense hits sit inside the top-8 pool alongside Stage-1 Top-5 lexical hits.
+    if (rerank or deep) and payload.get("results"):
+        if emb_res.get("available"):
+            dense_top3 = [h["id"] for h in emb_res.get("hits", [])[:3] if _is_strong_embed_hit(h, high=False)]
+            by_id_cur = {it["id"]: it for it in payload["results"]}
+            anchored: list[dict[str, Any]] = []
+            seen_a: set[str] = set()
+            for it in payload["results"][:5]:
+                anchored.append(it)
+                seen_a.add(it["id"])
+            for d_cid in dense_top3:
+                if d_cid not in seen_a and d_cid in by_id_cur:
+                    anchored.append(by_id_cur[d_cid])
+                    seen_a.add(d_cid)
+            for it in payload["results"]:
+                if it["id"] not in seen_a:
+                    anchored.append(it)
+                    seen_a.add(it["id"])
+            r0_pool = anchored[: max(limit, 20)]
+        else:
+            r0_pool = payload["results"][: max(limit, 20)]
+        jev_r0 = rerank_with_jev_service(
+            query, _to_jev_candidates(r0_pool), prior_evidence=[], mode="noul", repo_root=repo_root
+        )
+        jev_reason = jev_r0.get("reason", "")
+        if jev_r0.get("available"):
+            jev_live = True
+            jev_rounds = 1
+            jev_model = jev_r0.get("model", "")
+            jev_total_ms += float(jev_r0.get("latencyMs", 0.0))
+            jev_r0_max_p = jev_r0.get("maxProb")
+            jev_max_p = jev_r0_max_p
+            jev_abstain = bool(jev_r0.get("abstentionWarning", False))
+            scores_r0 = jev_r0.get("scores", {})
+            for it in payload["results"]:
+                if it["id"] in scores_r0:
+                    p_val = float(scores_r0[it["id"]])
+                    it["jevProb"] = p_val
+                    it["round0Prob"] = p_val
+                    it["score"] = round(p_val * 100.0, 2)
+                else:
+                    # Keep unscored Stage-1 tail strictly below Jev probability scale [0..100]
+                    it["score"] = 0.01
+            payload["results"].sort(key=lambda x: (x.get("jevProb") is not None, x["score"]), reverse=True)
+
+            # Build SAG2 Round-0 -> Round-1 `previously_retrieved_evidence` with `previous_jev_score`
+            for it in payload["results"][:10]:
+                c = it["card"]
+                prior_evidence.append({
+                    "id": it["id"],
+                    "title": c.get("title", ""),
+                    "tier": c.get("tier", ""),
+                    "domain": c.get("domain", ""),
+                    "description": c.get("description", ""),
+                    "excerpt": it.get("evidenceExcerpt", "")[:420],
+                    "previousScore": it.get("jevProb"),
+                })
+
+    # Round 1: Full SAG2 Dynamic Hop-2 Expansion + Contextual Reassessment (`--deep`)
+    if deep and payload.get("results"):
+        seed_count = 8 if jev_live else 5
+        seed_cards = [
+            {
+                "id": it["id"],
+                "title": it["card"]["title"],
+                "description": it["card"].get("description", ""),
+                "patterns": it["card"].get("patterns", []),
+                "bestSection": sec_by_card.get(it["id"]) or {"excerpt": it.get("evidenceExcerpt", "")},
+                "seedScore": max(0.01, float(it["jevProb"]) if it.get("jevProb") is not None else float(it["score"])),
+            }
+            for it in payload["results"][:seed_count]
+        ]
+        stage1_ids = {it["id"] for it in payload["results"]}
+        prf = sag2_prf_hop2_expand(
+            repo_root,
+            query=query,
+            seed_cards=seed_cards,
+            tier_filter=tier_filter,
+            domain_filter=domain_filter,
+            excluded_ids=stage1_ids,
+            max_seeds=seed_count,
+            limit=20,
+        )
+        payload["sag2Deep"] = prf
+
+        hop2_cap = 14 if jev_live else 5
+        new_hop2_raw = [ex for ex in prf.get("expandedCards", []) if ex["id"] not in stage1_ids][:hop2_cap]
+        missing_sec_ids = [ex["id"] for ex in new_hop2_raw if ex["id"] not in sec_by_card]
+        fallback_secs = fetch_card_first_sections(repo_root, missing_sec_ids) if missing_sec_ids else {}
+
+        new_hop2_items: list[dict[str, Any]] = []
+        for ex in new_hop2_raw:
+            sec = sec_by_card.get(ex["id"]) or fallback_secs.get(ex["id"])
+            lr = sec.get("lineRange") if sec else None
+            line_info = f" (L{lr[0]}-{lr[1]})" if lr and len(lr) == 2 else ""
+            new_hop2_items.append({
+                "id": ex["id"],
+                "card": {
+                    "id": ex["id"],
+                    "title": ex["title"],
+                    "tier": ex["tier"],
+                    "domain": ex["domain"],
+                    "subtree": ex["subtree"],
+                    "relPath": ex["relPath"],
+                    "description": ex["description"],
+                    "abstractionLevel": 2,
+                    "status": "canonical",
+                    "aceHelpful": 0,
+                    "aceHarmful": 0,
+                },
+                "score": round(max(1.0, ex["hop2Score"] * 0.65), 2),
+                "baseScore": round(ex["hop2Score"], 2),
+                "scopeExcluded": False,
+                "badges": [f"🔁SAG2-Hop2:{ex.get('bridgeTerm', '')}"],
+                "bestAnchor": f"#{sec['slug']}" if sec and sec.get("slug") else "",
+                "bestLineInfo": line_info,
+                "evidenceExcerpt": (sec.get("excerpt", "") if sec else ""),
+                "matchedRules": [],
+                "channels": {"bm25f": 0.0, "concept": 0.0, "graphWalk": 0.0, "hop2": ex["hop2Score"]},
+            })
+
+        if jev_live and new_hop2_items:
+            # Build bounded SAG2 Round-1 pool: Stage-1 protected Top-5 + carried top Round-0 hits + unseen Hop-2 cards
+            r1_pool: list[dict[str, Any]] = []
+            r1_seen: set[str] = set()
+            for it in list(payload["results"][:10]) + protected_items + new_hop2_items:
+                if it["id"] not in r1_seen:
+                    r1_seen.add(it["id"])
+                    r1_pool.append(it)
+            r1_pool = r1_pool[:24]
+
+            jev_r1 = rerank_with_jev_service(
+                query,
+                _to_jev_candidates(r1_pool),
+                prior_evidence=prior_evidence,
+                mode="noul",
+                repo_root=repo_root,
+            )
+            if jev_r1.get("available"):
+                jev_rounds = 2
+                jev_total_ms += float(jev_r1.get("latencyMs", 0.0))
+                jev_max_p = jev_r1.get("maxProb")
+                jev_abstain = bool(jev_r1.get("abstentionWarning", False))
+                scores_r1 = jev_r1.get("scores", {})
+                by_id_all = {it["id"]: it for it in payload["results"]}
+                for h_it in new_hop2_items:
+                    if h_it["id"] not in scores_r1:
+                        h_it["score"] = 0.01
+                    by_id_all[h_it["id"]] = h_it
+                    payload["results"].append(h_it)
+                for cid, p_val in scores_r1.items():
+                    if cid in by_id_all:
+                        by_id_all[cid]["jevProb"] = float(p_val)
+                        by_id_all[cid]["score"] = round(float(p_val) * 100.0, 2)
+                payload["results"].sort(key=lambda x: (x.get("jevProb") is not None, x["score"]), reverse=True)
+            else:
+                for h_it in new_hop2_items:
+                    h_it["score"] = 0.01
+                payload["results"].extend(new_hop2_items)
+        else:
+            payload["results"].extend(new_hop2_items)
+
+    if rerank or deep:
+        payload["jevRerank"] = {
+            "available": jev_live,
+            "reason": "" if jev_live else jev_reason,
+            "model": jev_model,
+            "rounds": jev_rounds,
+            "round0MaxProb": jev_r0_max_p,
+            "maxProb": jev_max_p,
+            "abstentionWarning": jev_abstain,
+            "latencyMs": round(jev_total_ms, 1),
+        }
+
+    # SAG2 Local Zero-Embedding Greedy DPP Diversity Reranker over Top-10 (`sag2.py:126-167`)
+    # Preserves `#1` unchanged while eliminating near-duplicate crowding in `#2..#10` (<1 ms).
+    if (deep or jev_live) and len(payload.get("results", [])) > 2:
+        payload["results"] = rank_dpp_local(payload["results"], top_n=10)
+        payload["dppApplied"] = True
+
+    payload["results"] = payload.get("results", [])[:limit]
+    return payload
 
 
 def execute_hybrid_search(
@@ -1168,18 +1611,49 @@ def execute_hybrid_search(
     limit: int = 10,
     as_json: bool = False,
     explain: bool = False,
+    backend: str = "hybrid",
+    deep: bool = False,
+    rerank: bool = False,
 ) -> int:
     """CLI entrypoint shared by both `wiki_query.py search` and `study_runner.py search`."""
-    payload = search_hybrid_ranked(
+    if not query.strip():
+        print("Empty query.")
+        return 1
+    # Auto-promote huge libraries (>5,000 cards) to zero-JSON SQLite FTS5 + t3x RaBitQ/mmap backend
+    if backend != "fts":
+        idx_p = repo_root / "wiki" / ".search-index.json"
+        if idx_p.is_file():
+            try:
+                head_txt = idx_p.read_text(encoding="utf-8")[:512]
+                if '"scaledToSqlite":true' in head_txt or '"scaledToSqlite": true' in head_txt:
+                    backend = "fts"
+            except Exception:
+                pass
+    if backend == "fts":
+        payload: dict[str, Any] = {"query": query, "results": []}
+    else:
+        payload = search_hybrid_ranked(
+            repo_root,
+            query=query,
+            tier_filter=tier_filter,
+            domain_filter=domain_filter,
+            limit=max(limit, 16) if (rerank or deep) else limit,
+        )
+        if payload.get("error") == "empty_query":
+            print("Empty query.")
+            return 1
+
+    payload = _enrich_with_fts_and_services(
         repo_root,
         query=query,
+        payload=payload,
         tier_filter=tier_filter,
         domain_filter=domain_filter,
         limit=limit,
+        backend=backend,
+        deep=deep,
+        rerank=rerank,
     )
-    if payload.get("error") == "empty_query":
-        print("Empty query.")
-        return 1
 
     if as_json:
         json_out = {
@@ -1199,6 +1673,7 @@ def execute_hybrid_search(
                 "scopeExcluded": it["scopeExcluded"],
                 "badges": it["badges"],
                 "bestAnchor": it["bestAnchor"],
+                "jevProb": it.get("jevProb"),
                 "channels": it["channels"],
             }
             for it in payload["results"]
@@ -1233,7 +1708,26 @@ def execute_hybrid_search(
         b_preview = ", ".join(f"`{b['term']}` ({len(b['targets'])} cards)" for b in payload["hop2Bridges"][:4])
         print(f"🔗 [Channel 4 — SAG2 Cross-Domain 2-Hop Hyperedges]: {b_preview}")
 
-    if payload["conceptExpansions"] or payload["hop2Bridges"]:
+    if payload.get("sag2Deep", {}).get("bridgeTerms"):
+        bt_str = ", ".join(f"`{b['term']}`(df={b['df']})" for b in payload["sag2Deep"]["bridgeTerms"][:6])
+        print(f"🔁 [SAG2 Dynamic Hop-2 Bridge Terms]: {bt_str}")
+
+    jev_info = payload.get("jevRerank") or {}
+    if jev_info.get("available"):
+        rd = jev_info.get("rounds", 1)
+        dpp_tag = " | DPP=ON" if payload.get("dppApplied") else ""
+        print(
+            f"⚖️ [Jev/d3 Reranker Active]: model={jev_info['model']} | rounds={rd} | "
+            f"maxP={jev_info['maxProb']:.4f} | {jev_info['latencyMs']:.0f}ms{dpp_tag}"
+        )
+        if jev_info.get("abstentionWarning"):
+            print("⚠️ [ZERO-HALLUCINATION ABSTENTION]: max P(match) < 0.15 — Stage-1 candidates likely miss this query (cross-lingual gap or uncovered topic)!")
+    elif rerank and jev_info.get("reason"):
+        print(f"ℹ️ [Jev/d3 Fallback]: {jev_info['reason']} (using local FTS5/Hybrid ranking)")
+    elif payload.get("dppApplied"):
+        print("🎲 [SAG2 Local DPP Diversity]: Active on Top-10 (#1 locked, #2..#10 diversified)")
+
+    if payload["conceptExpansions"] or payload["hop2Bridges"] or payload.get("sag2Deep"):
         print("")
 
     synergy_ids = {it["id"] for it in payload["synergyResults"]}
