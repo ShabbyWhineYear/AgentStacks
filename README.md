@@ -178,6 +178,7 @@ python3 .agents/skills/study/scripts/scaffold_domains.py \
 
 ```bash
 # 从魔搭 ModelScope 自动安装双模型 (ljynhhzw/stacks-t3x) + 原生 SIMD 编译 + 同步本地向量库
+# (Windows 11/10 请使用 `python` 替代 `python3`；需已安装 Rust + Visual Studio Build Tools)
 python3 .agents/skills/study/scripts/wiki_fts.py t3x install
 
 # 仅安装 186 MiB 向量召回模型（跳过 1.13 GiB d3-mini）
@@ -254,8 +255,8 @@ python3 .agents/skills/study/scripts/study_runner.py record-gap --domain <tier/d
 面向 **从数百卡到 100 万卡有机增长** 的个人与团队知识库，全面升级底层存储、向量召回、精排与跨机同步基础设施（**零第三方 Python 依赖，Rust `t3x-core` 零外部 Crate**）：
 
 - **内置裸金属 1.58-bit Rust 推理引擎（[`stacks-t3x/`](stacks-t3x/README.md) + [`wiki_t3x.py`](.agents/skills/study/scripts/wiki_t3x.py)）**：
-  - 集成自研纯 Rust 1.58-bit Ternix 引擎与内置 Rust HuggingFace Tokenizer，通过本地 Unix Socket 常驻运行 **Jasper-600M（186 MiB 语义向量塔）** 与 **d3-mini（1.13 GiB System-1 精排与零幻觉拒答塔）**。
-  - **Apple Silicon 深度 NEON 加速**：16-token 4-row 展开 NEON Triplet LUT + `AtomicUsize` 动态窃取 + `thread_local!` 零分配 + 融合 `SwiGLU/split2/split3` + ARMv8.2-A `vdotq_s32` (`SDOT`) + 16 列 L1d 分块 Gated DeltaNet + `sysctl` P-core QoS（Apple M5 实测提速 **`2.13×–2.53×`**，离线 30 题盲测达 **`R@1=90.0% / R@3=96.7% / MRR=0.938`**，`p50=37–42ms`）。
+  - 集成自研纯 Rust 1.58-bit Ternix 引擎与内置 Rust HuggingFace Tokenizer，通过本地 Unix Socket（macOS/Linux）或回环 TCP + `TCP_NODELAY`（Windows）常驻运行 **Jasper-600M（186 MiB 语义向量塔）** 与 **d3-mini（1.13 GiB System-1 精排与零幻觉拒答塔）**。
+  - **全平台原生硬件拓扑适配**：Linux `sched_setaffinity`、Apple Silicon `sysctl` P-core QoS + 16-token 4-row 展开 NEON Triplet LUT（M5 实测 **`2.13×–2.53×`** 提速，`R@1=90.0% / R@3=96.7% / MRR=0.938`，`p50=37–42ms`）、以及 **Windows x64** Win32 `GetLogicalProcessorInformationEx` 物理核/大小核识别 + `SetThreadAffinityMask` 绑核 + UTF-8 终端防乱码适配。
   - 保留热插拔 HTTP 覆盖通道：设置 `AGENTSTACKS_EMBED_URL`（支持 MRL `--dims` 维度裁剪）与 `AGENTSTACKS_JEV_URL`（兼容 `/v1/systemone`、OpenAI `/v1/decisions` 与 `/v1/decide`）即可无缝切换至远程 GPU 推理服务。
 - **移植 Milvus / Knowhere（Apache 2.0）百万卡有机增长向量引擎（[`ann.rs`](stacks-t3x/crates/t3x-core/src/ann.rs)）**：
   - **FWHT-RaBitQ + DiskANN `mmap` 两阶段精排 + `Growing/Sealed` + `BitsetView` 墓碑**：专为“从少量卡逐日累加至百万卡”打造，彻底避免 HNSW/Vamana 图结构在增删改时的重建停顿与内存爆炸：

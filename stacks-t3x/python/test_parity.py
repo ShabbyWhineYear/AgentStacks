@@ -31,10 +31,11 @@ from export_t3x import GROUP_SIZE, pack_q4_row_table, pack_t3x_matrix, write_t3x
 
 
 def find_t3x_binary() -> Path:
-    for p in [REPO_ROOT / "target/release/t3x", REPO_ROOT / "target/debug/t3x"]:
+    exe = "t3x.exe" if os.name == "nt" else "t3x"
+    for p in [REPO_ROOT / "target/release" / exe, REPO_ROOT / "target/debug" / exe]:
         if p.exists():
             return p
-    raise FileNotFoundError("t3x binary not found; run `cargo build --release` first")
+    raise FileNotFoundError(f"{exe} binary not found; run `cargo build --release` first")
 
 
 def numpy_ternix_forward(
@@ -416,9 +417,9 @@ def test_transformers_full_model_parity(t3x_bin: Path) -> None:
 
 
 def rpc_call(sock_path: str, payload: dict) -> dict:
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-        s.settimeout(10.0)
-        s.connect(sock_path)
+    from client import _open_rpc_socket
+
+    with _open_rpc_socket(sock_path, 10.0) as s:
         s.sendall((json.dumps(payload) + "\n").encode("utf-8"))
         buf = b""
         while not buf.endswith(b"\n"):

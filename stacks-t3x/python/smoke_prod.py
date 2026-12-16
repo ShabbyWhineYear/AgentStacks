@@ -71,8 +71,16 @@ def _render_d3_prompt(td, backend: str, state: str, question: str, options: list
 
 
 def main() -> None:
+    if os.name == "nt":
+        for _s in (sys.stdout, sys.stderr):
+            if hasattr(_s, "reconfigure"):
+                try:
+                    _s.reconfigure(encoding="utf-8", errors="replace")
+                except Exception:
+                    pass
+    exe = "t3x.exe" if os.name == "nt" else "t3x"
     p = argparse.ArgumentParser(description="Smoke test both production .t3x models via Rust t3x serve")
-    p.add_argument("--binary", type=Path, default=REPO_ROOT / "target/release/t3x")
+    p.add_argument("--binary", type=Path, default=REPO_ROOT / "target/release" / exe)
     p.add_argument("--jasper", type=Path, default=REPO_ROOT / "dist/jasper-600m-prod.t3x")
     p.add_argument("--d3", type=Path, default=REPO_ROOT / "dist/d3-mini-text-prod.t3x")
     p.add_argument("--threads", type=int, default=None)

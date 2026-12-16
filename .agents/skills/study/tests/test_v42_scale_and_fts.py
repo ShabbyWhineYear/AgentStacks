@@ -23,7 +23,7 @@ from wiki_fts import (  # noqa: E402
     query_fts_cards_and_sections,
     rebuild_sqlite_fts,
 )
-from wiki_t3x import _parse_sha256sums, _release_asset_url  # noqa: E402
+from wiki_t3x import _parse_sha256sums, _parse_tcp_addr, _release_asset_url, _rpc_call, get_t3x_paths  # noqa: E402
 
 
 def _make_page(
@@ -152,6 +152,43 @@ class TestV42ScaleAndFts(unittest.TestCase):
         parsed = _parse_sha256sums("a" * 64 + "  dist/jasper-600m-prod.t3x\n# comment\n" + "b" * 64 + " *d3-mini-text-prod.t3x\n")
         self.assertEqual(parsed["jasper-600m-prod.t3x"], "a" * 64)
         self.assertEqual(parsed["d3-mini-text-prod.t3x"], "b" * 64)
+
+    def test_t3x_cross_platform_tcp_endpoint_and_paths(self) -> None:
+        import json
+        import os
+        import socket
+        import threading
+
+        self.assertEqual(_parse_tcp_addr("tcp://127.0.0.1:18739"), ("127.0.0.1", 18739))
+        self.assertEqual(_parse_tcp_addr("127.0.0.1:9999"), ("127.0.0.1", 9999))
+        self.assertIsNone(_parse_tcp_addr(r"C:\Users\t\AppData\Local\Temp\agentstacks.sock"))
+        self.assertIsNone(_parse_tcp_addr("/tmp/agentstacks.sock"))
+
+        with tempfile.TemporaryDirectory() as td:
+            p = get_t3x_paths(Path(td))
+            self.assertEqual(p["binary"].name, "t3x.exe" if os.name == "nt" else "t3x")
+            self.assertEqual(p["socket"].parent.resolve(), Path(tempfile.gettempdir()).resolve())
+
+            # Live loopback TCP JSON-RPC round-trip (used natively on Windows and via tcp:// on all OSes)
+            srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            srv.bind(("127.0.0.1", 0))
+            srv.listen(1)
+            port = srv.getsockname()[1]
+
+            def _serve_one() -> None:
+                conn, _ = srv.accept()
+                with conn:
+                    req = json.loads(conn.recv(4096).decode("utf-8"))
+                    resp = {"ok": True, "echo": req.get("op")}
+                    conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
+                srv.close()
+
+            th = threading.Thread(target=_serve_one, daemon=True)
+            th.start()
+            got = _rpc_call(f"tcp://127.0.0.1:{port}", {"op": "health"}, timeout=5.0)
+            th.join(timeout=5.0)
+            self.assertTrue(got["ok"])
+            self.assertEqual(got["echo"], "health")
 
 
 if __name__ == "__main__":

@@ -235,7 +235,15 @@ def cmd_prune_raw(repo_root: Path, max_size_bytes: int = 1_000_000, dry_run: boo
 
 
 def _git(repo_root: Path, *args: str, env: dict[str, str] | None = None, check: bool = True) -> str:
-    res = subprocess.run(["git", *args], cwd=str(repo_root), capture_output=True, text=True, env=env)
+    res = subprocess.run(
+        ["git", *args],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+    )
     if check and res.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed: {res.stderr.strip()}")
     return res.stdout.strip()
@@ -1050,6 +1058,8 @@ def _cmd_commit_unlocked(
         cwd=str(repo_root),
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if res.returncode != 0:
         print(f"⚠️ Git commit failed: {res.stderr}", file=sys.stderr)
@@ -1084,7 +1094,14 @@ def cmd_rollback(repo_root: Path, target_commit: str = "HEAD") -> int:
     afterwards (v2.0 left regenerated index files uncommitted after every rollback).
     """
     subject = _git(repo_root, "log", "-1", "--format=%s", target_commit, check=False)
-    res = subprocess.run(["git", "revert", "--no-commit", target_commit], cwd=str(repo_root), capture_output=True, text=True)
+    res = subprocess.run(
+        ["git", "revert", "--no-commit", target_commit],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
     if res.returncode != 0:
         subprocess.run(["git", "revert", "--abort"], cwd=str(repo_root), capture_output=True)
         print(f"❌ Git revert failed (aborted, tree unchanged): {res.stderr.strip()}", file=sys.stderr)
@@ -1356,7 +1373,15 @@ def cmd_verify_suite(
         return 1
     if rs_bins:
         bin_args = [a for b in rs_bins for a in ("--bin", b)]
-        res = subprocess.run([cargo_cmd, "test", "--quiet", *bin_args], cwd=str(repo_root), capture_output=True, text=True, env=rust_subprocess_env())
+        res = subprocess.run(
+            [cargo_cmd, "test", "--quiet", *bin_args],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=rust_subprocess_env(),
+        )
         if res.returncode == 0:
             print(f"✅ [PASS] Cargo Unit Test Suite: {len(rs_bins)} binaries passed all embedded unit tests (0 failures).")
         else:
@@ -1374,7 +1399,15 @@ def cmd_verify_suite(
             # Always (incrementally) rebuild first: executing a stale target/debug binary would grade the
             # artifact against an old version of the rule and report a false PASS.
             b_args = [a for v in verifiers for a in ("--bin", v.stem)]
-            build = subprocess.run([cargo_cmd, "build", "--quiet", *b_args], cwd=str(repo_root), capture_output=True, text=True, env=rust_subprocess_env())
+            build = subprocess.run(
+                [cargo_cmd, "build", "--quiet", *b_args],
+                cwd=str(repo_root),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=rust_subprocess_env(),
+            )
             if build.returncode != 0:
                 print(f"❌ [FAIL] cargo build of verifiers failed:\n{build.stderr.strip()}")
                 return 1
@@ -1393,7 +1426,14 @@ def cmd_verify_suite(
         verifier_records: list[dict[str, Any]] = []
         for stem, runtime_kind, src_p, bin_p, run_cmd in runs:
             gov_cards = script_to_cards.get(stem, ["(domain-general)"])
-            r_v = subprocess.run(run_cmd, cwd=str(repo_root), capture_output=True, text=True)
+            r_v = subprocess.run(
+                run_cmd,
+                cwd=str(repo_root),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
             v_ok = r_v.returncode == 0
             verifier_records.append({
                 "name": stem,
@@ -2309,6 +2349,29 @@ def cmd_link_harnesses(repo_root: Path, copy_mode: bool = False, check_only: boo
         return 0
 
     changed_count = 0
+    if not copy_mode and os.name == "nt":
+        # Probe symlink privilege on Windows (requires Developer Mode or Administrator).
+        try:
+            for link_path, target in symlink_specs:
+                if link_path.is_symlink() and os.readlink(link_path) == target:
+                    continue
+                link_path.parent.mkdir(parents=True, exist_ok=True)
+                if link_path.is_symlink() or link_path.is_file():
+                    link_path.unlink()
+                elif link_path.exists():
+                    print(
+                        f"❌ Refusing to overwrite non-symlink directory `{link_path.relative_to(repo_root)}`; move it aside first.",
+                        file=sys.stderr,
+                    )
+                    return 1
+                os.symlink(target, link_path)
+                changed_count += 1
+        except OSError as exc:
+            print(
+                f"⚠️  Windows symlink privilege unavailable ({exc}); automatically falling back to --copy mode.",
+                file=sys.stderr,
+            )
+            copy_mode = True
     if copy_mode:
         for doc_path in (repo_root / "CLAUDE.md", repo_root / "GEMINI.md"):
             if doc_path.is_symlink():
@@ -2326,7 +2389,7 @@ def cmd_link_harnesses(repo_root: Path, copy_mode: bool = False, check_only: boo
                 changed_count += 1
             if write_text_if_changed(cmd_path, content):
                 changed_count += 1
-    else:
+    elif os.name != "nt":
         for link_path, target in symlink_specs:
             if link_path.is_symlink() and os.readlink(link_path) == target:
                 continue
@@ -2342,6 +2405,7 @@ def cmd_link_harnesses(repo_root: Path, copy_mode: bool = False, check_only: boo
             os.symlink(target, link_path)
             changed_count += 1
 
+    if not copy_mode:
         for cmd_path in expected_claude_cmds:
             if cmd_path.exists() or cmd_path.is_symlink():
                 cmd_path.unlink()

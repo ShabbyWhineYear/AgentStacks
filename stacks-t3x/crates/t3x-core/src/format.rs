@@ -700,15 +700,31 @@ impl Q4RowTable {
     }
 }
 
-/// Simple IEEE CRC32 for `.t3x` tensor integrity validation (zero external deps).
+const CRC32_TABLE: [u32; 256] = {
+    let mut tbl = [0u32; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        let mut c = i as u32;
+        let mut k = 0;
+        while k < 8 {
+            c = if (c & 1) != 0 {
+                (c >> 1) ^ 0xEDB8_8320
+            } else {
+                c >> 1
+            };
+            k += 1;
+        }
+        tbl[i] = c;
+        i += 1;
+    }
+    tbl
+};
+
+/// Fast table-driven IEEE CRC32 for `.t3x` tensor integrity validation (zero external deps).
 pub fn crc32_ieee(data: &[u8]) -> u32 {
     let mut crc: u32 = 0xFFFF_FFFF;
     for &b in data {
-        crc ^= b as u32;
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-        }
+        crc = CRC32_TABLE[((crc ^ (b as u32)) & 0xFF) as usize] ^ (crc >> 8);
     }
     !crc
 }
@@ -729,6 +745,7 @@ pub struct T3xFile {
     pub data_base: usize,
     pub tensors: HashMap<String, T3xTensorMeta>,
     pub path: Option<std::path::PathBuf>,
+    file: Option<std::sync::Mutex<File>>,
 }
 
 impl T3xFile {
@@ -847,6 +864,7 @@ impl T3xFile {
             data_base,
             tensors,
             path: Some(path.to_path_buf()),
+            file: Some(std::sync::Mutex::new(f)),
         })
     }
 
@@ -854,13 +872,19 @@ impl T3xFile {
         let meta = self.tensors.get(name).ok_or_else(|| {
             io::Error::new(io::ErrorKind::NotFound, format!("tensor {name} not found"))
         })?;
-        let path = self.path.as_ref().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::Other, "T3xFile has no backing path")
-        })?;
-        let mut f = File::open(path)?;
-        f.seek(SeekFrom::Start((self.data_base + meta.offset) as u64))?;
         let mut buf = vec![0u8; meta.nbytes];
-        f.read_exact(&mut buf)?;
+        if let Some(mtx) = &self.file {
+            let mut f = mtx.lock().unwrap();
+            f.seek(SeekFrom::Start((self.data_base + meta.offset) as u64))?;
+            f.read_exact(&mut buf)?;
+        } else {
+            let path = self.path.as_ref().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::Other, "T3xFile has no backing path")
+            })?;
+            let mut f = File::open(path)?;
+            f.seek(SeekFrom::Start((self.data_base + meta.offset) as u64))?;
+            f.read_exact(&mut buf)?;
+        }
         if verify_crc && crc32_ieee(&buf) != meta.crc32 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,

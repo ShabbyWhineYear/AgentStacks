@@ -40,7 +40,7 @@ fn print_usage() {
          t3x bench [--threads N] [--include-d3-mini]\n  \
          t3x inspect <model.t3x>\n  \
          t3x verify-export <file.t3x> --tensor <name> --x-f32 <x.bin> --nt <N> --expected-f32 <y.bin> [--tol 1e-4]\n  \
-         t3x serve --socket <path> [--jasper <jasper.t3x>] [--d3 <d3.t3x>] [--d3-variant d3mini|qev2b|tiny] [--synthetic-tiny] [--threads N]",
+         t3x serve [--socket <path> | --tcp <127.0.0.1:port>] [--jasper <jasper.t3x>] [--d3 <d3.t3x>] [--d3-variant d3mini|qev2b|tiny] [--synthetic-tiny] [--threads N]",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -396,6 +396,7 @@ struct RouteOptionInput {
 #[serde(tag = "op", rename_all = "snake_case")]
 enum RpcRequest {
     Health,
+    Shutdown,
     EmbedIds {
         token_ids: Vec<u32>,
         compression_ratio: Option<f32>,
@@ -753,12 +754,153 @@ fn cmd_bench_scale(args: &[String]) {
     }
 }
 
-#[cfg(unix)]
-fn cmd_serve(args: &[String]) {
-    use std::os::unix::net::UnixListener;
+enum ServeListener {
+    #[cfg(unix)]
+    Unix {
+        listener: std::os::unix::net::UnixListener,
+        path: PathBuf,
+    },
+    Tcp {
+        listener: std::net::TcpListener,
+        endpoint_file: Option<PathBuf>,
+    },
+}
 
-    let socket_path =
-        parse_flag_str(args, "--socket").unwrap_or_else(|| "/tmp/stacks-t3x.sock".to_string());
+fn write_tcp_endpoint_file(path: &Path, addr: std::net::SocketAddr) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let tmp = PathBuf::from(format!("{}.tmp.{}", path.display(), std::process::id()));
+    std::fs::write(&tmp, format!("{addr}\n"))?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+impl ServeListener {
+    fn bind(socket_arg: Option<String>, tcp_arg: Option<String>) -> std::io::Result<(Self, String)> {
+        if let Some(addr) = tcp_arg {
+            let listener = std::net::TcpListener::bind(&addr)?;
+            let local = listener.local_addr()?;
+            let endpoint_file = match socket_arg {
+                Some(ref p) if !p.starts_with("tcp://") => {
+                    let ep = PathBuf::from(p);
+                    write_tcp_endpoint_file(&ep, local)?;
+                    Some(ep)
+                }
+                _ => None,
+            };
+            let desc = match &endpoint_file {
+                Some(ep) => format!("tcp://{local} (endpoint file {})", ep.display()),
+                None => format!("tcp://{local}"),
+            };
+            return Ok((
+                ServeListener::Tcp {
+                    listener,
+                    endpoint_file,
+                },
+                desc,
+            ));
+        }
+
+        if let Some(ref s) = socket_arg {
+            if let Some(addr) = s.strip_prefix("tcp://") {
+                let listener = std::net::TcpListener::bind(addr)?;
+                let local = listener.local_addr()?;
+                return Ok((
+                    ServeListener::Tcp {
+                        listener,
+                        endpoint_file: None,
+                    },
+                    format!("tcp://{local}"),
+                ));
+            }
+        }
+
+        #[cfg(unix)]
+        {
+            let socket_path = socket_arg.unwrap_or_else(|| "/tmp/stacks-t3x.sock".to_string());
+            let path = PathBuf::from(&socket_path);
+            if let Some(parent) = path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+            }
+            let _ = std::fs::remove_file(&path);
+            let listener = std::os::unix::net::UnixListener::bind(&path)?;
+            Ok((ServeListener::Unix { listener, path }, socket_path))
+        }
+
+        #[cfg(not(unix))]
+        {
+            let spec = socket_arg.unwrap_or_else(|| {
+                std::env::temp_dir()
+                    .join("stacks-t3x.sock")
+                    .to_string_lossy()
+                    .into_owned()
+            });
+            if spec.parse::<std::net::SocketAddr>().is_ok() {
+                let listener = std::net::TcpListener::bind(&spec)?;
+                let local = listener.local_addr()?;
+                return Ok((
+                    ServeListener::Tcp {
+                        listener,
+                        endpoint_file: None,
+                    },
+                    format!("tcp://{local}"),
+                ));
+            }
+            let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+            let local = listener.local_addr()?;
+            let ep = PathBuf::from(&spec);
+            write_tcp_endpoint_file(&ep, local)?;
+            let desc = format!("tcp://{local} (endpoint file {})", ep.display());
+            Ok((
+                ServeListener::Tcp {
+                    listener,
+                    endpoint_file: Some(ep),
+                },
+                desc,
+            ))
+        }
+    }
+
+    fn accept_io(&self) -> std::io::Result<(Box<dyn std::io::Read>, Box<dyn std::io::Write>)> {
+        match self {
+            #[cfg(unix)]
+            ServeListener::Unix { listener, .. } => {
+                let (stream, _) = listener.accept()?;
+                let reader = stream.try_clone()?;
+                Ok((Box::new(reader), Box::new(stream)))
+            }
+            ServeListener::Tcp { listener, .. } => {
+                let (stream, _) = listener.accept()?;
+                let _ = stream.set_nodelay(true);
+                let reader = stream.try_clone()?;
+                Ok((Box::new(reader), Box::new(stream)))
+            }
+        }
+    }
+
+    fn cleanup(&self) {
+        match self {
+            #[cfg(unix)]
+            ServeListener::Unix { path, .. } => {
+                let _ = std::fs::remove_file(path);
+            }
+            ServeListener::Tcp { endpoint_file, .. } => {
+                if let Some(p) = endpoint_file {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+    }
+}
+
+fn cmd_serve(args: &[String]) {
+    let socket_arg = parse_flag_str(args, "--socket");
+    let tcp_arg = parse_flag_str(args, "--tcp");
     let jasper_path = parse_flag_str(args, "--jasper");
     let jasper_tok_path = parse_flag_str(args, "--jasper-tokenizer");
     let jasper_variant =
@@ -826,13 +968,12 @@ fn cmd_serve(args: &[String]) {
         }
     }
 
-    let _ = std::fs::remove_file(&socket_path);
-    let listener = UnixListener::bind(&socket_path).unwrap_or_else(|e| {
-        eprintln!("Failed to bind Unix socket {socket_path}: {e}");
+    let (listener, listen_desc) = ServeListener::bind(socket_arg, tcp_arg).unwrap_or_else(|e| {
+        eprintln!("Failed to bind daemon listener: {e}");
         std::process::exit(1);
     });
     eprintln!(
-        "stacks-t3x daemon listening on {socket_path} (threads={}, jasper={}, jasper_tok={}, d3={}, d3_tok={}, bank={}, dim={})",
+        "stacks-t3x daemon listening on {listen_desc} (threads={}, jasper={}, jasper_tok={}, d3={}, d3_tok={}, bank={}, dim={})",
         pool.num_threads(),
         jasper.is_some(),
         jasper_tok.is_some(),
@@ -842,9 +983,11 @@ fn cmd_serve(args: &[String]) {
         bank_dim
     );
 
-    for stream in listener.incoming() {
-        let Ok(mut stream) = stream else { continue };
-        let mut reader = BufReader::new(stream.try_clone().unwrap());
+    'accept: loop {
+        let Ok((read_half, mut stream)) = listener.accept_io() else {
+            continue;
+        };
+        let mut reader = BufReader::new(read_half);
         let mut line = String::new();
         while reader.read_line(&mut line).unwrap_or(0) > 0 {
             let trimmed = line.trim();
@@ -852,7 +995,12 @@ fn cmd_serve(args: &[String]) {
                 line.clear();
                 continue;
             }
+            let mut shutdown_requested = false;
             let resp = match serde_json::from_str::<RpcRequest>(trimmed) {
+                Ok(RpcRequest::Shutdown) => {
+                    shutdown_requested = true;
+                    RpcResponse::ok_empty()
+                }
                 Ok(RpcRequest::Health) => {
                     let mut r = RpcResponse::ok_empty();
                     r.threads = Some(pool.num_threads());
@@ -1352,12 +1500,10 @@ fn cmd_serve(args: &[String]) {
             let _ = stream.write_all(b"\n");
             let _ = stream.flush();
             line.clear();
+            if shutdown_requested {
+                break 'accept;
+            }
         }
     }
-}
-
-#[cfg(not(unix))]
-fn cmd_serve(_args: &[String]) {
-    eprintln!("Unix socket daemon is only supported on Unix platforms.");
-    std::process::exit(1);
+    listener.cleanup();
 }

@@ -23,13 +23,11 @@ def main() -> int:
     script_stem = Path(target_arg).stem
 
     repo_root = Path(__file__).resolve().parents[4]
-    cargo_bin = Path.home() / ".cargo" / "bin" / "cargo"
-    cargo_cmd = str(cargo_bin) if cargo_bin.exists() else "cargo"
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from wiki_core import resolve_cargo, rust_subprocess_env
 
-    env = os.environ.copy()
-    macos_sdk = Path("/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk")
-    if macos_sdk.exists():
-        env["SDKROOT"] = str(macos_sdk.resolve())
+    cargo_cmd = resolve_cargo() or ("cargo.exe" if os.name == "nt" else "cargo")
+    env = rust_subprocess_env()
 
     res = subprocess.run(
         [cargo_cmd, "run", "--quiet", "--bin", script_stem, "--", *sys.argv[2:]],

@@ -59,7 +59,15 @@ class Sandbox:
         self.tmp.cleanup()
 
     def git(self, *args: str, check: bool = True) -> str:
-        r = subprocess.run(["git", *args], cwd=self.root, capture_output=True, text=True, env=GIT_ENV)
+        r = subprocess.run(
+            ["git", *args],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=GIT_ENV,
+        )
         if check and r.returncode != 0:
             raise AssertionError(f"git {args} failed: {r.stderr}")
         return r.stdout.strip()
@@ -75,7 +83,13 @@ class Sandbox:
 
     def run(self, script: str, *args: str, check: bool = False) -> subprocess.CompletedProcess[str]:
         r = subprocess.run(
-            [sys.executable, str(SCRIPTS_DIR / script), *args], cwd=self.root, capture_output=True, text=True, env=GIT_ENV
+            [sys.executable, str(SCRIPTS_DIR / script), *args],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=GIT_ENV,
         )
         if check and r.returncode != 0:
             raise AssertionError(f"{script} {args} -> {r.returncode}\n{r.stdout}\n{r.stderr}")
@@ -118,7 +132,13 @@ class TestDocumentTreeAndContracts(unittest.TestCase):
 
     def test_cli_help_does_not_crash(self) -> None:
         for script in ("study_runner.py", "wiki_query.py", "wiki_linter.py", "wiki_finalize.py"):
-            r = subprocess.run([sys.executable, str(SCRIPTS_DIR / script), "--help"], capture_output=True, text=True)
+            r = subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / script), "--help"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
             self.assertEqual(r.returncode, 0, f"{script} --help crashed:\n{r.stderr}")
 
     def test_query_tokenizer_drops_particles_and_filler(self) -> None:
@@ -293,8 +313,15 @@ class TestGitOperations(EngineTestCase):
         env_backup = os.environ.get("AGENTSTACKS_BACKUP_DIR")
         os.environ["AGENTSTACKS_BACKUP_DIR"] = str(backup_dir)
         try:
-            r = subprocess.run([sys.executable, str(SCRIPTS_DIR / "study_runner.py"), "compact-git", "--keep", "5"],
-                               cwd=self.sb.root, capture_output=True, text=True, env={**GIT_ENV, "AGENTSTACKS_BACKUP_DIR": str(backup_dir)})
+            r = subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / "study_runner.py"), "compact-git", "--keep", "5"],
+                cwd=self.sb.root,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env={**GIT_ENV, "AGENTSTACKS_BACKUP_DIR": str(backup_dir)},
+            )
         finally:
             if env_backup is None:
                 os.environ.pop("AGENTSTACKS_BACKUP_DIR", None)
@@ -680,7 +707,12 @@ class TestDreamingPrefixCacheAndDiskCaps(EngineTestCase):
         # First verify compact-git rotates bundles (`--keep-backups 1`) across two compactions
         r_c1 = subprocess.run(
             [sys.executable, str(SCRIPTS_DIR / "study_runner.py"), "compact-git", "--keep", "4", "--keep-backups", "1"],
-            cwd=self.sb.root, capture_output=True, text=True, env=env,
+            cwd=self.sb.root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
         )
         self.assertEqual(r_c1.returncode, 0, r_c1.stdout + r_c1.stderr)
         self.assertEqual(len(list(backup_dir.glob("*.bundle"))), 1)
@@ -690,7 +722,12 @@ class TestDreamingPrefixCacheAndDiskCaps(EngineTestCase):
             self.sb.commit_all(f"seed-{i}")
         r_c2 = subprocess.run(
             [sys.executable, str(SCRIPTS_DIR / "study_runner.py"), "compact-git", "--keep", "4", "--keep-backups", "1"],
-            cwd=self.sb.root, capture_output=True, text=True, env=env,
+            cwd=self.sb.root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
         )
         self.assertEqual(r_c2.returncode, 0, r_c2.stdout + r_c2.stderr)
         # Must STILL have only 1 bundle (the older bundle was auto-pruned!) and 5 commits (1 squashed root + 4 kept)
@@ -718,6 +755,8 @@ class TestDreamingPrefixCacheAndDiskCaps(EngineTestCase):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 env=GIT_ENV,
             )
             for i in range(4)
@@ -740,7 +779,7 @@ class TestDreamingPrefixCacheAndDiskCaps(EngineTestCase):
             f"""import subprocess, sys, unittest
 class TestChildRead(unittest.TestCase):
     def test_read_during_commit_lint(self):
-        res = subprocess.run([sys.executable, {query_script!r}, "read", "va-reentrant"], capture_output=True, text=True, timeout=10)
+        res = subprocess.run([sys.executable, {query_script!r}, "read", "va-reentrant"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
         self.assertEqual(res.returncode, 0, res.stderr)
 """,
         )

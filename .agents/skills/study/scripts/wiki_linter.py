@@ -545,6 +545,7 @@ def lint_wiki(repo_root: Path, run_tests: bool = True) -> tuple[list[str], list[
             **os.environ,
             "AGENTSTACKS_IN_ENGINE_TEST": "1",
             "AGENTSTACKS_SKIP_IMPLICIT_READS_ROOT": str(repo_root.resolve()),
+            "PYTHONUTF8": "1",
         }
         for tdir in test_dirs:
             rel_tdir = tdir.relative_to(repo_root).as_posix()
@@ -554,6 +555,8 @@ def lint_wiki(repo_root: Path, run_tests: bool = True) -> tuple[list[str], list[
                     cwd=str(repo_root),
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     env=test_env,
                     timeout=120,
                 )
@@ -591,6 +594,8 @@ def lint_wiki(repo_root: Path, run_tests: bool = True) -> tuple[list[str], list[
                     cwd=str(repo_root),
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     env=rust_subprocess_env(),
                 )
                 if res.returncode != 0:

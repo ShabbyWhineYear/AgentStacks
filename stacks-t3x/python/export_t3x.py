@@ -227,7 +227,9 @@ def _self_test() -> None:
     emb = rng.normal(0.0, 0.05, size=(64, 128)).astype(np.float32)
     q4_bytes = pack_q4_row_table(emb)
 
-    test_path = Path("/tmp/t3x_python_exporter_selftest.t3x")
+    import tempfile
+
+    test_path = Path(tempfile.gettempdir()) / "t3x_python_exporter_selftest.t3x"
     write_t3x_file(
         test_path,
         arch="selftest",

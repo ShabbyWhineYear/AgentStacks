@@ -21,12 +21,22 @@ import signal
 import socket
 import sqlite3
 import subprocess
+import sys
 import tarfile
+import tempfile
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
+
+if os.name == "nt":
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
 
 T3X_BANK_FILENAME = ".t3x-bank.t3vb"
 T3X_BANK_META_FILENAME = ".t3x-bank.meta.json"
@@ -58,12 +68,14 @@ def get_t3x_paths(repo_root: Path) -> dict[str, Path]:
     root = repo_root.resolve()
     t3x_dir = root / "stacks-t3x"
     tag = hashlib.sha256(str(root).encode("utf-8")).hexdigest()[:8]
+    tmp_dir = Path(tempfile.gettempdir())
     sock_env = (os.environ.get("AGENTSTACKS_T3X_SOCKET") or "").strip()
-    sock_path = Path(sock_env) if sock_env else Path(f"/tmp/agentstacks-t3x-{tag}.sock")
-    pid_path = Path(f"/tmp/agentstacks-t3x-{tag}.pid")
+    sock_path = Path(sock_env) if sock_env else (tmp_dir / f"agentstacks-t3x-{tag}.sock")
+    pid_path = tmp_dir / f"agentstacks-t3x-{tag}.pid"
+    bin_name = "t3x.exe" if os.name == "nt" else "t3x"
     return {
         "t3xDir": t3x_dir,
-        "binary": t3x_dir / "target" / "release" / "t3x",
+        "binary": t3x_dir / "target" / "release" / bin_name,
         "jasperModel": t3x_dir / "dist" / "jasper-600m-prod.t3x",
         "jasperTok": t3x_dir / "dist" / "jasper-600m-tokenizer" / "tokenizer.json",
         "d3Model": t3x_dir / "dist" / "d3-mini-text-prod.t3x",
@@ -96,10 +108,51 @@ def detect_t3x_capabilities(repo_root: Path) -> dict[str, Any]:
     }
 
 
-def _rpc_call(sock_path: Path, payload: dict[str, Any], timeout: float = 60.0) -> dict[str, Any]:
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+def _parse_tcp_addr(spec: str) -> tuple[str, int] | None:
+    s = spec.strip()
+    if s.startswith("tcp://"):
+        s = s[6:]
+    if ":" not in s:
+        return None
+    host, port_s = s.rsplit(":", 1)
+    if not host or not port_s.isdigit():
+        return None
+    # Guard against Windows drive letters like "C:\..."
+    if len(host) == 1 and host.isalpha():
+        return None
+    return host, int(port_s)
+
+
+def _open_rpc_socket(sock_path: Path | str, timeout: float) -> socket.socket:
+    spec = str(sock_path).strip()
+    tcp = _parse_tcp_addr(spec) if spec.startswith("tcp://") else None
+    if tcp is None and (os.name == "nt" or not hasattr(socket, "AF_UNIX")):
+        tcp = _parse_tcp_addr(spec)
+        if tcp is None:
+            ep = Path(spec)
+            if not ep.is_file():
+                raise FileNotFoundError(f"t3x endpoint file not found: {ep}")
+            addr_text = ep.read_text(encoding="utf-8").strip()
+            tcp = _parse_tcp_addr(addr_text)
+            if tcp is None:
+                raise RuntimeError(f"Invalid t3x TCP endpoint in {ep}: {addr_text!r}")
+    if tcp is not None:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         s.settimeout(timeout)
-        s.connect(str(sock_path))
+        try:
+            s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
+        s.connect(tcp)
+        return s
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    s.connect(spec)
+    return s
+
+
+def _rpc_call(sock_path: Path | str, payload: dict[str, Any], timeout: float = 60.0) -> dict[str, Any]:
+    with _open_rpc_socket(sock_path, timeout) as s:
         s.sendall((json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
         chunks: list[bytes] = []
         while True:
@@ -120,7 +173,8 @@ def _rpc_call(sock_path: Path, payload: dict[str, Any], timeout: float = 60.0) -
 
 def t3x_health(repo_root: Path) -> dict[str, Any] | None:
     p = get_t3x_paths(repo_root)
-    if not p["socket"].exists():
+    sock_str = str(p["socket"])
+    if not sock_str.startswith("tcp://") and not p["socket"].exists():
         return None
     try:
         return _rpc_call(p["socket"], {"op": "health"}, timeout=2.0)
@@ -131,21 +185,45 @@ def t3x_health(repo_root: Path) -> dict[str, Any] | None:
 def stop_t3x_daemon(repo_root: Path) -> bool:
     p = get_t3x_paths(repo_root)
     stopped = False
+    # 1. Try graceful cross-platform RPC shutdown first (works identically on Windows & Unix).
+    if str(p["socket"]).startswith("tcp://") or p["socket"].exists():
+        try:
+            _rpc_call(p["socket"], {"op": "shutdown"}, timeout=2.0)
+            stopped = True
+            for _ in range(25):
+                if t3x_health(repo_root) is None:
+                    break
+                time.sleep(0.04)
+        except Exception:
+            pass
+    # 2. Fallback to OS process termination if PID file still points to a live daemon.
     if p["pid"].is_file():
         try:
             pid = int(p["pid"].read_text(encoding="utf-8").strip())
-            os.kill(pid, signal.SIGTERM)
-            for _ in range(30):
-                try:
-                    os.kill(pid, 0)
-                    time.sleep(0.05)
-                except OSError:
-                    break
-            stopped = True
+            if os.name == "nt":
+                if not stopped:
+                    res = subprocess.run(
+                        ["taskkill", "/PID", str(pid), "/F"],
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                    )
+                    if res.returncode == 0:
+                        stopped = True
+            else:
+                os.kill(pid, signal.SIGTERM)
+                for _ in range(30):
+                    try:
+                        os.kill(pid, 0)
+                        time.sleep(0.05)
+                    except OSError:
+                        break
+                stopped = True
         except Exception:
             pass
         p["pid"].unlink(missing_ok=True)
-    if p["socket"].exists():
+    if not str(p["socket"]).startswith("tcp://") and p["socket"].exists():
         try:
             p["socket"].unlink()
         except OSError:
@@ -158,7 +236,7 @@ def ensure_t3x_daemon(
     need_jasper: bool = False,
     need_d3: bool = False,
     autostart: bool = True,
-    startup_timeout: float = 30.0,
+    startup_timeout: float = 90.0,
 ) -> tuple[Path, dict[str, Any]] | None:
     """Connect to running `t3x serve` daemon, or lazily start a persistent detached local daemon."""
     if is_t3x_disabled():
@@ -207,16 +285,30 @@ def ensure_t3x_daemon(
     if thr.isdigit() and int(thr) > 0:
         cmd += ["--threads", thr]
 
+    if not str(p["socket"]).startswith("tcp://") and p["socket"].exists():
+        try:
+            p["socket"].unlink()
+        except OSError:
+            pass
+
     p["log"].parent.mkdir(parents=True, exist_ok=True)
     log_fh = open(p["log"], "ab")
     try:
-        proc = subprocess.Popen(
-            cmd,
-            stdout=log_fh,
-            stderr=log_fh,
-            start_new_session=True,
-            close_fds=True,
-        )
+        popen_kwargs: dict[str, Any] = {
+            "stdin": subprocess.DEVNULL,
+            "stdout": log_fh,
+            "stderr": log_fh,
+            "close_fds": True,
+        }
+        if os.name == "nt":
+            popen_kwargs["creationflags"] = (
+                getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+                | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+                | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+            )
+        else:
+            popen_kwargs["start_new_session"] = True
+        proc = subprocess.Popen(cmd, **popen_kwargs)
     finally:
         log_fh.close()
     p["pid"].write_text(str(proc.pid), encoding="utf-8")
@@ -694,15 +786,17 @@ def t3x_install_assets(
             print(f"  ✅ Extracted tokenizers into {dist_dir}")
 
     if not skip_build:
-        if not shutil.which("cargo"):
-            print("❌ `cargo` not found in PATH. Install Rust via https://rustup.rs and re-run.")
+        from wiki_core import resolve_cargo, rust_subprocess_env
+
+        cargo_cmd = resolve_cargo()
+        if not cargo_cmd:
+            print("❌ `cargo` not found in PATH or CARGO_HOME. Install Rust via https://rustup.rs and re-run.")
             return 1
-        from wiki_core import rust_subprocess_env
 
         env = rust_subprocess_env()
         env["RUSTFLAGS"] = (env.get("RUSTFLAGS", "") + " -C target-cpu=native").strip()
-        print(f"🔨 Building native stacks-t3x (`RUSTFLAGS={env['RUSTFLAGS']} cargo build --release`)...", flush=True)
-        subprocess.run(["cargo", "build", "--release"], cwd=str(t3x_dir), env=env, check=True)
+        print(f"🔨 Building native stacks-t3x (`RUSTFLAGS={env['RUSTFLAGS']} {cargo_cmd} build --release`)...", flush=True)
+        subprocess.run([cargo_cmd, "build", "--release"], cwd=str(t3x_dir), env=env, check=True)
         print(f"  ✅ Built {p['binary']}")
 
     if not skip_sync:

@@ -613,6 +613,10 @@ impl MmapInt8Segment {
             }
             let count = u64::from_le_bytes(raw[4..12].try_into().unwrap()) as usize;
             let dim = u64::from_le_bytes(raw[12..20].try_into().unwrap()) as usize;
+            let expected = 20 + count * 4 + count * dim;
+            if raw.len() != expected {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "truncated T3VB file"));
+            }
             Ok(Self {
                 count,
                 dim,
@@ -874,6 +878,8 @@ impl TieredVecIndex {
         }
 
         new_rq.save(&tmp_rq)?;
+        // Release any active mapping/handle to `t3vb_path` before atomic replace (required on Windows).
+        self.sealed_mmap = None;
         std::fs::rename(&tmp_vb, t3vb_path)?;
         std::fs::rename(&tmp_rq, &rq_path)?;
         let ids_json = write_json_str_array(&live_ids);

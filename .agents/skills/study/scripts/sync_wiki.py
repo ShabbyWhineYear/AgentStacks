@@ -18,6 +18,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+if os.name == "nt":
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
 REPO_ROOT = Path(__file__).resolve().parents[4]
 FINALIZE_SCRIPT = Path(__file__).resolve().parent / "wiki_finalize.py"
 
@@ -58,6 +66,8 @@ def run(cmd: list[str], *, check: bool = True, capture: bool = False) -> subproc
         cwd=str(REPO_ROOT),
         check=check,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         capture_output=capture,
     )
 
@@ -113,6 +123,8 @@ def pull_with_auto_heal(remote: str, branch: str) -> int:
             cwd=str(REPO_ROOT),
             env=env,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         if cont.returncode == 0:
             print("✅ Rebase completed with derived indices rebuilt cleanly.")

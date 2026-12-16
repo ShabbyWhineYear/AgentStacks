@@ -126,15 +126,25 @@ shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 tar -xzf t3x-tokenizers.tar.gz && cd ..
 ```
 
-Start the persistent daemon (keeps both 1.58-bit models resident in ~1.3 GiB RAM, built-in Rust HuggingFace Tokenizer, zero cold-start per call; omit `--d3*` if you only need 186 MiB embeddings):
+Start the persistent daemon (keeps both 1.58-bit models resident in ~1.3 GiB RAM, built-in Rust HuggingFace Tokenizer, zero cold-start per call; omit `--d3*` if you only need 186 MiB embeddings). On Windows, `--socket <path>` automatically binds a `127.0.0.1` loopback TCP port with `TCP_NODELAY` and writes the address to `<path>` (or pass `--tcp 127.0.0.1:18739` explicitly on any OS):
 
 ```bash
+# macOS / Linux:
 ./target/release/t3x serve \
   --socket /tmp/stacks-t3x.sock \
   --jasper ./dist/jasper-600m-prod.t3x \
   --jasper-tokenizer ./dist/jasper-600m-tokenizer/tokenizer.json \
   --d3 ./dist/d3-mini-text-prod.t3x \
   --d3-tokenizer ./dist/d3-mini-tokenizer/tokenizer.json \
+  --d3-variant d3mini
+
+# Windows (PowerShell, after `$env:RUSTFLAGS="-C target-cpu=native"; cargo build --release`):
+.\target\release\t3x.exe serve `
+  --tcp 127.0.0.1:18739 `
+  --jasper .\dist\jasper-600m-prod.t3x `
+  --jasper-tokenizer .\dist\jasper-600m-tokenizer\tokenizer.json `
+  --d3 .\dist\d3-mini-text-prod.t3x `
+  --d3-tokenizer .\dist\d3-mini-tokenizer\tokenizer.json `
   --d3-variant d3mini
 ```
 

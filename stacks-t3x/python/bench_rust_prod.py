@@ -19,7 +19,7 @@ import numpy as np
 from transformers import AutoTokenizer
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-T3X_BIN = REPO_ROOT / "target/release/t3x"
+T3X_BIN = REPO_ROOT / "target/release" / ("t3x.exe" if os.name == "nt" else "t3x")
 
 
 class T3xDaemon:
@@ -47,9 +47,11 @@ class T3xDaemon:
         self.startup_ms = (time.perf_counter() - t0) * 1000.0
 
     def call(self, req: dict) -> dict:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-            s.settimeout(120.0)
-            s.connect(self.sock_path)
+        import sys
+        sys.path.insert(0, str(REPO_ROOT / "python"))
+        from client import _open_rpc_socket
+
+        with _open_rpc_socket(self.sock_path, 120.0) as s:
             s.sendall((json.dumps(req, separators=(",", ":")) + "\n").encode("utf-8"))
             buf = b""
             while not buf.endswith(b"\n"):

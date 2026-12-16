@@ -13,10 +13,25 @@ import hashlib
 import json
 import os
 import re
+import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+
+def configure_utf8_stdio() -> None:
+    """Ensure Windows consoles/pipes (cp936/cp1252) never crash on UTF-8/CJK/emoji stdout."""
+    if os.name == "nt":
+        for stream in (sys.stdout, sys.stderr):
+            if hasattr(stream, "reconfigure"):
+                try:
+                    stream.reconfigure(encoding="utf-8", errors="replace")
+                except Exception:
+                    pass
+
+
+configure_utf8_stdio()
 
 TIERS = ("foundations", "tools_craft", "workflows")
 CARD_TYPES = ("core-rule", "craft-card", "style-card")
@@ -231,6 +246,11 @@ def resolve_cargo() -> str | None:
     import shutil
 
     exe = "cargo.exe" if os.name == "nt" else "cargo"
+    cargo_home_env = (os.environ.get("CARGO_HOME") or "").strip()
+    if cargo_home_env:
+        env_cargo = Path(cargo_home_env) / "bin" / exe
+        if env_cargo.exists():
+            return str(env_cargo)
     home_cargo = Path.home() / ".cargo" / "bin" / exe
     if home_cargo.exists():
         return str(home_cargo)
@@ -1434,14 +1454,23 @@ def agentstacks_lock(repo_root: Path | str):
         return
 
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    fh = lock_path.open("a+", encoding="utf-8")
+    fh = lock_path.open("a+b")
     prev_env = os.environ.get("AGENTSTACKS_HELD_LOCKS")
     try:
         if os.name == "nt":
             import msvcrt
+            import time
 
-            fh.seek(0)
-            msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+            deadline = time.monotonic() + 60.0
+            while True:
+                try:
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.02)
         else:
             import fcntl
 

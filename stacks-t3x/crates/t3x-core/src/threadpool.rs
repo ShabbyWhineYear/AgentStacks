@@ -40,6 +40,13 @@ impl CpuTopology {
             }
         }
 
+        #[cfg(target_os = "windows")]
+        {
+            if let Some(topo) = windows_detect_topology(logical_count) {
+                return topo;
+            }
+        }
+
         let p_set = read_cpu_list("/sys/devices/cpu_core/cpus");
         let e_set = read_cpu_list("/sys/devices/cpu_atom/cpus");
 
@@ -195,7 +202,118 @@ pub fn pin_current_thread(_cpu_id: usize) -> bool {
     unsafe { pthread_set_qos_class_self_np(0x21, 0) == 0 }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(target_os = "windows")]
+fn windows_detect_topology(logical_count: usize) -> Option<CpuTopology> {
+    const RELATION_PROCESSOR_CORE: u32 = 0;
+    const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
+
+    extern "system" {
+        fn GetLogicalProcessorInformationEx(
+            relationship: u32,
+            buffer: *mut u8,
+            returned_length: *mut u32,
+        ) -> i32;
+        fn GetLastError() -> u32;
+    }
+
+    let mut len: u32 = 0;
+    let ok = unsafe {
+        GetLogicalProcessorInformationEx(RELATION_PROCESSOR_CORE, std::ptr::null_mut(), &mut len)
+    };
+    if ok != 0 || unsafe { GetLastError() } != ERROR_INSUFFICIENT_BUFFER || len == 0 {
+        return None;
+    }
+
+    let mut buf = vec![0u8; len as usize];
+    let ok = unsafe {
+        GetLogicalProcessorInformationEx(RELATION_PROCESSOR_CORE, buf.as_mut_ptr(), &mut len)
+    };
+    if ok == 0 {
+        return None;
+    }
+
+    // Parse SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX entries:
+    //   offset  0..4  : Relationship (u32)
+    //   offset  4..8  : Size (u32)
+    //   offset  8     : Processor.Flags (u8)
+    //   offset  9     : Processor.EfficiencyClass (u8)
+    //   offset 10..30 : Processor.Reserved ([u8; 20])
+    //   offset 30..32 : Processor.GroupCount (u16)
+    //   offset 32..   : Processor.GroupMask[0] { Mask: usize, Group: u16, Reserved: [u16; 3] }
+    let mut entries: Vec<(u8, usize)> = Vec::new();
+    let mut offset = 0usize;
+    let total = len as usize;
+    let mask_bytes = std::mem::size_of::<usize>();
+    let min_rec = 32 + mask_bytes + 2;
+
+    while offset + 8 <= total {
+        let rel = u32::from_ne_bytes(buf[offset..offset + 4].try_into().ok()?);
+        let size = u32::from_ne_bytes(buf[offset + 4..offset + 8].try_into().ok()?) as usize;
+        if size < 8 || offset + size > total {
+            break;
+        }
+        if rel == RELATION_PROCESSOR_CORE && size >= min_rec {
+            let eff = buf[offset + 9];
+            let group_count = u16::from_ne_bytes(buf[offset + 30..offset + 32].try_into().ok()?);
+            if group_count >= 1 {
+                let mut mask_arr = [0u8; std::mem::size_of::<usize>()];
+                mask_arr.copy_from_slice(&buf[offset + 32..offset + 32 + mask_bytes]);
+                let mask = usize::from_ne_bytes(mask_arr);
+                let group = u16::from_ne_bytes(
+                    buf[offset + 32 + mask_bytes..offset + 32 + mask_bytes + 2]
+                        .try_into()
+                        .ok()?,
+                );
+                if group == 0 && mask != 0 {
+                    entries.push((eff, mask.trailing_zeros() as usize));
+                }
+            }
+        }
+        offset += size;
+    }
+
+    if entries.is_empty() {
+        return None;
+    }
+
+    let max_eff = entries.iter().map(|&(e, _)| e).max().unwrap_or(0);
+    let min_eff = entries.iter().map(|&(e, _)| e).min().unwrap_or(0);
+    let mut p_cores = Vec::new();
+    let mut e_cores = Vec::new();
+    for (eff, cpu) in entries {
+        if max_eff == min_eff || eff == max_eff {
+            p_cores.push(cpu);
+        } else {
+            e_cores.push(cpu);
+        }
+    }
+    p_cores.sort_unstable();
+    e_cores.sort_unstable();
+    let mut all_physical = p_cores.clone();
+    all_physical.extend_from_slice(&e_cores);
+    Some(CpuTopology {
+        p_cores,
+        e_cores,
+        all_physical,
+        logical_count,
+    })
+}
+
+#[cfg(target_os = "windows")]
+pub fn pin_current_thread(cpu_id: usize) -> bool {
+    if cpu_id >= usize::BITS as usize {
+        return false;
+    }
+    extern "system" {
+        fn GetCurrentThread() -> *mut std::ffi::c_void;
+        fn SetThreadAffinityMask(thread: *mut std::ffi::c_void, mask: usize) -> usize;
+    }
+    let mask = 1usize << cpu_id;
+    // SAFETY: standard Win32 kernel32 thread affinity hint for group-0 logical CPU.
+    unsafe { SetThreadAffinityMask(GetCurrentThread(), mask) != 0 }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub fn pin_current_thread(_cpu_id: usize) -> bool {
     false
 }
