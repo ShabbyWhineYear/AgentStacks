@@ -255,7 +255,7 @@ python3 .agents/skills/study/scripts/study_runner.py record-gap --domain <tier/d
 面向 **从数百卡到 100 万卡有机增长** 的个人与团队知识库，全面升级底层存储、向量召回、精排与跨机同步基础设施（**零第三方 Python 依赖，Rust `t3x-core` 零外部 Crate**）：
 
 - **内置裸金属 1.58-bit Rust 推理引擎（[`stacks-t3x/`](stacks-t3x/README.md) + [`wiki_t3x.py`](.agents/skills/study/scripts/wiki_t3x.py)）**：
-  - 集成自研纯 Rust 1.58-bit Ternix 引擎与内置 Rust HuggingFace Tokenizer，通过本地 Unix Socket（macOS/Linux）或回环 TCP + `TCP_NODELAY`（Windows）常驻运行 **Jasper-600M（186 MiB 语义向量塔）** 与 **d3-mini（1.13 GiB System-1 精排与零幻觉拒答塔）**。
+  - 集成自研纯 Rust 1.58-bit Ternix 引擎与内置 Rust HuggingFace Tokenizer，通过本地 Unix Socket（macOS/Linux）或回环 TCP + `TCP_NODELAY`（Windows）常驻运行 **Jasper-600M v2（186 MiB，官方 Query Instruction Prompt 非对称蒸馏对齐，430 组双语 `0.33×/1.0× R@1=0.9558` 反超 BF16 教师，`model_sha256` 自动感知权重换代重建向量库）** 与 **d3-mini（1.13 GiB System-1 精排与零幻觉拒答塔）**。
   - **全平台原生硬件拓扑适配**：Linux `sched_setaffinity`、Apple Silicon `sysctl` P-core QoS + 16-token 4-row 展开 NEON Triplet LUT（M5 实测 **`2.13×–2.53×`** 提速，`R@1=90.0% / R@3=96.7% / MRR=0.938`，`p50=37–42ms`）、以及 **Windows x64** Win32 `GetLogicalProcessorInformationEx` 物理核/大小核识别 + `SetThreadAffinityMask` 绑核 + UTF-8 终端防乱码适配。
   - 保留热插拔 HTTP 覆盖通道：设置 `AGENTSTACKS_EMBED_URL`（支持 MRL `--dims` 维度裁剪）与 `AGENTSTACKS_JEV_URL`（兼容 `/v1/systemone`、OpenAI `/v1/decisions` 与 `/v1/decide`）即可无缝切换至远程 GPU 推理服务。
 - **移植 Milvus / Knowhere（Apache 2.0）百万卡有机增长向量引擎（[`ann.rs`](stacks-t3x/crates/t3x-core/src/ann.rs)）**：

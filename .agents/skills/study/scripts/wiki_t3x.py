@@ -347,11 +347,12 @@ def t3x_sync_bank(repo_root: Path, force: bool = False) -> int:
     ).fetchall()
     conn.close()
 
+    cur_model_sha = _sha256_file(p["jasperModel"])[:16]
     old_hashes: dict[str, str] = {}
     if not force and p["bank"].is_file() and p["bankIds"].is_file() and p["bankMeta"].is_file():
         try:
             meta = json.loads(p["bankMeta"].read_text(encoding="utf-8"))
-            if meta.get("model") == "jasper-600m-prod.t3x":
+            if meta.get("model") == "jasper-600m-prod.t3x" and meta.get("model_sha256") == cur_model_sha:
                 old_hashes = dict(meta.get("hashes", {}))
                 _rpc_call(sock, {"op": "bank_load", "path": str(p["bank"])}, timeout=10.0)
         except Exception:
@@ -401,6 +402,7 @@ def t3x_sync_bank(repo_root: Path, force: bool = False) -> int:
             json.dumps(
                 {
                     "model": "jasper-600m-prod.t3x",
+                    "model_sha256": cur_model_sha,
                     "dim": 2048,
                     "count": len(rows),
                     "rabitq": p["bankRq"].is_file(),
@@ -767,6 +769,7 @@ def t3x_install_assets(
         else:
             print(f"  ⚠️ Remote SHA256SUMS.txt unavailable ({exc}); proceeding without remote checksum manifest.")
 
+    updated_assets = False
     for asset in assets:
         if asset == "t3x-tokenizers.tar.gz" and p["jasperTok"].is_file() and (embed_only or p["d3Tok"].is_file()):
             print(f"  ⏭️  Tokenizers already extracted in {dist_dir}")
@@ -779,8 +782,10 @@ def t3x_install_assets(
             else:
                 print(f"  ♻️  {asset} checksum mismatch; re-downloading...")
                 _download_with_progress(_release_asset_url(resolved_repo, tag, mirror, base_url, asset), dst, exp)
+                updated_assets = True
         else:
             _download_with_progress(_release_asset_url(resolved_repo, tag, mirror, base_url, asset), dst, exp)
+            updated_assets = True
         if asset == "t3x-tokenizers.tar.gz":
             _safe_extract_tar_gz(dst, dist_dir)
             print(f"  ✅ Extracted tokenizers into {dist_dir}")
@@ -798,6 +803,10 @@ def t3x_install_assets(
         print(f"🔨 Building native stacks-t3x (`RUSTFLAGS={env['RUSTFLAGS']} {cargo_cmd} build --release`)...", flush=True)
         subprocess.run([cargo_cmd, "build", "--release"], cwd=str(t3x_dir), env=env, check=True)
         print(f"  ✅ Built {p['binary']}")
+        updated_assets = True
+
+    if updated_assets:
+        stop_t3x_daemon(repo_root)
 
     if not skip_sync:
         return t3x_sync_bank(repo_root)

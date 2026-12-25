@@ -21,7 +21,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "python"))
 
-from client import T3xClient, render_d3_messages
+from client import T3xClient, format_jasper_query, render_d3_messages
 
 
 def _load_tokenizers(use_raw_ids: bool):
@@ -45,11 +45,11 @@ def _load_tokenizers(use_raw_ids: bool):
         return None, None, "raw-ids"
 
 
-def _encode(tok, backend: str, text: str) -> list[int]:
+def _encode(tok, backend: str, text: str, add_special_tokens: bool = True) -> list[int]:
     if backend == "transformers":
-        return tok.encode(text, add_special_tokens=False)
+        return tok.encode(text, add_special_tokens=add_special_tokens)
     if backend == "tokenizers":
-        return tok.encode(text, add_special_tokens=False).ids
+        return tok.encode(text, add_special_tokens=add_special_tokens).ids
     raise RuntimeError("No tokenizer available")
 
 
@@ -122,8 +122,8 @@ def main() -> None:
                 doc_ids = [[1000 + d * 100 + i for i in range(64)] for d in range(len(docs))]
                 q_ids = doc_ids[0][:40]
             else:
-                doc_ids = [_encode(tj, backend, text) for _, text in docs]
-                q_ids = _encode(tj, backend, query)
+                doc_ids = [_encode(tj, backend, text, add_special_tokens=True) for _, text in docs]
+                q_ids = _encode(tj, backend, format_jasper_query(query), add_special_tokens=True)
 
             # Warmup + index
             t_j0 = time.perf_counter()

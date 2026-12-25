@@ -6,7 +6,7 @@
 
 Independent Rust + SIMD CPU-native inference engine and PyTorch distillation/export toolchain delivering **two production-grade 1.58-bit `.t3x` models** (total **`1.28 GiB`** combined vs `10.05–17.6 GiB` BF16) plus a **Milvus/Knowhere-inspired 1M-vector `FWHT-RaBitQ + mmap INT8` engine (`crates/t3x-core/src/ann.rs`)**:
 
-1. **Embedding Tower (`dist/jasper-600m-prod.t3x`, `185.94 MiB`)**: 1.58-bit `infgrad/Jasper-Token-Compression-600M` (`Qwen3-0.6B` 28L + pre-compression `jasper_mlp` + exact `AdaptiveAvgPool1d` elastic token compression + Mean Pooling + `linear_1` 1024→2048). **Surpasses the 1,214.7 MiB BF16 teacher** on unseen bilingual retrieval (`1.00× R@1 = 0.9512` vs `0.9419`; `0.33× R@1 = 0.9465` vs `0.9395`) at **`22.24 ms` p50 end-to-end `embed_and_search`** on CPU.
+1. **Embedding Tower (`dist/jasper-600m-prod.t3x`, `185.94 MiB`, v2 Prompt-Aligned)**: 1.58-bit `infgrad/Jasper-Token-Compression-600M` (`Qwen3-0.6B` 28L + pre-compression `jasper_mlp` + exact `AdaptiveAvgPool1d` elastic token compression + Mean Pooling + `linear_1` 1024→2048), distilled with Jasper's official asymmetric query instruction prompt (`Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: ` for queries, `""` for documents). **Surpasses the 1,214.7 MiB BF16 teacher** on unseen bilingual retrieval (`1.00× R@1 = 0.9558` vs `0.9465`; `0.33× R@1 = 0.9558` vs `0.9395`; `neg_sim = 0.3389`, `margin = 0.4648`) at **`29.95 ms` p50 end-to-end `embed_and_search`** on CPU.
 2. **System-1 Decision Tower (`dist/d3-mini-text-prod.t3x`, `1,129.44 MiB`)**: Vision-stripped text-only 4.21B `Qwen3.5` hybrid Gated DeltaNet (`24× GDN + 8× non-causal FullAttn + 255-way FP32 readout`) **cross-size distilled from 9B `vllm-sr/d3-flash` (`Jev 55.8`)**. **Surpasses full 9.08 GB BF16 `vllm-sr/d3-mini` overall** (`75.60%` vs `75.00%`, `96.9%` of 16.8 GB 9B `d3-flash`, **`67.39%` on 15-way AgentStacks routing [+15.2% over 4B BF16]**) at **`283 tok/s`** full-prompt / **`195.4 ms`** prefix-cached suffix decision on CPU.
 
 ---
@@ -25,22 +25,23 @@ Independent Rust + SIMD CPU-native inference engine and PyTorch distillation/exp
 
 ## Real-File Production Benchmarks (Intel Core i9-14900K CPU, 16 Physical Cores `[8P+8E]`, AVX2+FMA)
 
-### 1. Embedding Tower — `dist/jasper-600m-prod.t3x` (`185.94 MiB`, CRC32 Cold Load `524.2 ms`)
+### 1. Embedding Tower — `dist/jasper-600m-prod.t3x` (`185.94 MiB`, v2 Prompt-Aligned, CRC32 Cold Load `628.4 ms`)
 
-Distilled on 1× RTX 4090 over 71,258 bilingual passages (Stage 1: elastic compression cosine + simMSE) + 36,002 real `(query, positive)` pairs (Stage 2: 280-negative cross-batch queue InfoNCE + teacher ranking KL + `g=64` A8 alignment), then evaluated **end-to-end through Rust `t3x serve`** on **430 strictly unseen multi-domain bilingual pairs**:
+Distilled on 1× RTX 4090 using Jasper's official asymmetric query prompt over 107,260 dual-subspace texts (71,258 raw passages + 36,002 prompted queries in Stage 1: elastic compression cosine + simMSE) + 36,002 real `(prompted query, positive)` pairs (Stage 2: 400-negative cross-batch queue InfoNCE + teacher ranking KL + `60×` similarity matrix calibration + `g=64` A8 alignment), then evaluated **end-to-end through Rust `t3x serve`** on **430 strictly unseen multi-domain bilingual pairs**:
 
-| Model (430 Unseen Bilingual Pairs) | File Size | `1.00× R@1` | `1.00× MRR@10` | `1.00× nDCG@10` | `0.33× R@1` | `0.33× R@5` | `0.33× MRR@10` | `Cos vs BF16` |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| Original `Jasper-600M` BF16 Teacher (GPU) | 1,214.7 MiB | 0.9419 | 0.9618 | 0.9701 | 0.9395 | 0.9814 | 0.9596 | 1.0000 |
-| Zero-Shot `Ternix` 1.58-bit (`A8 ON`, 0 steps) | 185.94 MiB | 0.3721 | 0.4159 | 0.4393 | 0.2419 | 0.3605 | 0.2977 | 0.5804 |
-| **Rust `t3x serve` `jasper-600m-prod.t3x`** | **185.94 MiB** | **0.9512** | **0.9673** | **0.9742** | **0.9465** | **0.9860** | **0.9641** | **0.9749** *(Pearson `0.9812`)* |
-| **Rust `Int8VecBank` `embed_and_search` (`0.33×`)** | **185.94 MiB** | — | — | — | **0.9465** | **0.9860** | — | **`p50 = 22.24 ms` E2E** |
+| Model (430 Unseen Bilingual Pairs, Official Query Prompt) | File Size | `1.00× R@1` | `1.00× MRR@10` | `1.00× nDCG@10` | `0.33× R@1` | `0.33× R@5` | `0.33× MRR@10` | `Neg / Margin` | `Cos vs BF16` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Original `Jasper-600M` BF16 Teacher (GPU) | 1,214.7 MiB | 0.9465 | 0.9655 | 0.9724 | 0.9395 | 0.9814 | 0.9614 | `0.337 / 0.458` | 1.0000 |
+| Zero-Shot `Ternix` 1.58-bit (`A8 ON`, 0 steps) | 185.94 MiB | 0.2721 | 0.3204 | 0.3457 | 0.1674 | 0.2628 | 0.2075 | `0.613 / 0.070` | 0.5732 |
+| **Rust `t3x serve` `jasper-600m-prod.t3x` (v2)** | **185.94 MiB** | **0.9558** | **0.9702** | **0.9769** | **0.9558** | **0.9884** | **0.9702** | **`0.339 / 0.465`** | **0.9734** *(Pearson `0.9802`)* |
+| **Rust `Int8VecBank` `embed_and_search` (`0.33×`)** | **185.94 MiB** | — | — | — | **0.9558** | **0.9884** | — | — | **`p50 = 29.95 ms` E2E** |
 
-**Measured Real-File CPU Latency (`jasper-600m-prod.t3x`)**:
-- Query (`mean 42 tok`, `1.00×`): **`p50 = 23.88 ms`** (`mean 31.85 ms`, `1,319.9 eff tok/s`)
-- Passage (`mean 213 tok`, `1.00×`): `p50 = 94.90 ms` (`1,672.5 eff tok/s`)
-- Passage (`mean 213 tok`, `0.333×` elastic compression): **`p50 = 63.28 ms`** (**`3,083.1 eff tok/s`**)
-- End-to-end `embed_and_search` (query embed + 430-doc INT8 Top-5): **`p50 = 22.24 ms`** (`mean 30.06 ms`)
+**Measured Real-File CPU Latency (`jasper-600m-prod.t3x` v2)**:
+- Query with official instruction prompt (`mean 62 tok`, `1.00×`): **`p50 = 30.39 ms`** (`mean 39.84 ms`, `1,556.6 eff tok/s`)
+- Passage (`mean 213 tok`, `1.00×`): `p50 = 94.77 ms` (`1,684.7 eff tok/s`)
+- Passage (`mean 213 tok`, `0.333×` elastic compression): **`p50 = 61.95 ms`** (**`3,060.9 eff tok/s`**)
+- End-to-end `embed_and_search` (prompted query embed + 430-doc INT8 Top-5): **`p50 = 29.95 ms`** (`mean 39.11 ms`)
+- Live AgentStacks 267-card × 30 unseen golden queries (`embed_and_search_text`, `0.33×` INT8 bank): **`R@3 = 96.7%`**, **`R@10 = 100.0%`**, **`MRR@10 = 0.8986`**, `neg_sim = 0.4639` (`-0.1003` vs unprompted v1), `p50 = 28.7 ms` (hybrid search: `R@5 = 100.0%`, `Negative-Trap Rejection = 100.0%`, `MRR = 0.901`).
 
 ### 2. System-1 Decision Tower — `dist/d3-mini-text-prod.t3x` (`1,129.44 MiB`, CRC32 Cold Load `3.43 s`)
 
@@ -184,11 +185,11 @@ scores = rpc({
 | RPC Operation | Request JSON | Response Fields (`ok: true`) |
 | :--- | :--- | :--- |
 | Health | `{"op":"health"}` | `threads`, `jasper_loaded`, `d3_loaded`, `jasper_tokenizer_loaded`, `d3_tokenizer_loaded`, `bank_count` |
-| Text Embed | `{"op":"embed_text","text":"...","compression_ratio":0.3333}` | `embedding` (2048-d unit L2), `latency_ms` |
-| Text Upsert | `{"op":"bank_upsert_text","id":"doc_1","text":"..."}` | `bank_count`, `latency_ms` |
+| Text Embed | `{"op":"embed_text","text":"...","is_query":false,"compression_ratio":0.3333}` | `embedding` (2048-d unit L2), `latency_ms` *(pass `is_query:true` for search queries to apply Jasper's official instruction prompt)* |
+| Text Upsert | `{"op":"bank_upsert_text","id":"doc_1","text":"..."}` | `bank_count`, `latency_ms` *(raw unprompted document encoding)* |
 | O(1) Delete | `{"op":"bank_delete","id":"doc_1"}` | `bank_count` (BitsetView tombstone) |
 | Seal / Load | `{"op":"bank_save","path":"./bank.t3vb"}` / `bank_load` | `bank_count` (writes/mmaps `.t3vb` + `.t3rq`) |
-| Text Search | `{"op":"embed_and_search_text","text":"...","top_k":20}` | `hits`, `median_score`, `std_score`, `latency_ms` |
+| Text Search | `{"op":"embed_and_search_text","text":"...","top_k":20}` | `hits`, `median_score`, `std_score`, `latency_ms` *(auto-applies Jasper's official query prompt unless `raw_prompt:true` or text starts with `"Instruct:"`)* |
 | Batch Rerank | `{"op":"decide_noul_batch","query":"...","candidates":[...]}` | `scores` (`{id: prob}`), `prefix_ms`, `latency_ms` |
 | L0 Route | `{"op":"route_l0","query":"...","options":[{"name","description"}]}` | `scores`, `latency_ms` |
 | Raw Token Ops | `embed_ids` / `bank_push` / `bank_search` / `prefill_prefix` / `decide_ids` | Low-level pre-tokenized RPCs |
@@ -198,7 +199,7 @@ scores = rpc({
 ## Verification & Reproduction
 
 ```bash
-# 1. Full regression suite (15 Rust release tests + Python/Rust parity)
+# 1. Full regression suite (16 Rust release tests + Python/Rust parity)
 ./verify.sh
 
 # 2. Benchmark 10k / 100k / 1,000,000 x 2048-d Knowhere FWHT-RaBitQ + INT8 scale on your CPU

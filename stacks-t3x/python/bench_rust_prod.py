@@ -20,6 +20,15 @@ from transformers import AutoTokenizer
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 T3X_BIN = REPO_ROOT / "target/release" / ("t3x.exe" if os.name == "nt" else "t3x")
+JASPER_QUERY_PROMPT = (
+    "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: "
+)
+
+
+def format_jasper_query(text: str, use_prompt: bool = True) -> str:
+    if not use_prompt or text.startswith("Instruct:"):
+        return text
+    return JASPER_QUERY_PROMPT + text
 
 
 class T3xDaemon:
@@ -92,17 +101,23 @@ def retrieval_metrics(q: np.ndarray, p: np.ndarray, tq: np.ndarray, tp: np.ndarr
         if rank <= 10:
             mrr10 += 1.0 / rank
             ndcg10 += 1.0 / math.log2(rank + 1)
+    pos_mean = float(np.diag(sim).mean())
+    neg_mean = float((sim.sum() - np.trace(sim)) / max(1, n * (n - 1)))
     return {
         "recall@1": round(r1 / n, 4),
         "recall@5": round(r5 / n, 4),
         "mrr@10": round(mrr10 / n, 4),
         "ndcg@10": round(ndcg10 / n, 4),
+        "pos_sim": round(pos_mean, 4),
+        "neg_sim": round(neg_mean, 4),
+        "margin": round(pos_mean - neg_mean, 4),
         "cos_vs_teacher": round(float(0.5 * (np.sum(q * tq, axis=1).mean() + np.sum(p * tp, axis=1).mean())), 4),
         "sim_pearson": round(float(np.corrcoef(sim.reshape(-1), tsim.reshape(-1))[0, 1]), 4),
     }
 
 
 def bench_jasper(args: argparse.Namespace) -> None:
+    use_prompt = not args.no_query_prompt
     tok = AutoTokenizer.from_pretrained(args.model, trust_remote_code=True, local_files_only=True)
     eval_pairs = [json.loads(line) for line in open(args.data_dir / "eval_pairs.jsonl", encoding="utf-8")]
     tq = np.load(args.cache_dir / "eval_q.npy").astype(np.float32)
@@ -114,9 +129,9 @@ def bench_jasper(args: argparse.Namespace) -> None:
         srv_args += ["--threads", str(args.threads)]
     daemon = T3xDaemon(srv_args)
     try:
-        print(f"[Rust Jasper] Loaded {args.t3x} in {daemon.startup_ms:.1f} ms | health={daemon.health_info}", flush=True)
+        print(f"[Rust Jasper] Loaded {args.t3x} in {daemon.startup_ms:.1f} ms | query_prompt={use_prompt} | health={daemon.health_info}", flush=True)
 
-        q_ids_list = [tok.encode(r["query"], truncation=True, max_length=384) for r in eval_pairs]
+        q_ids_list = [tok.encode(format_jasper_query(r["query"], use_prompt), truncation=True, max_length=384) for r in eval_pairs]
         p_ids_list = [tok.encode(r["positive"], truncation=True, max_length=384) for r in eval_pairs]
 
         # Warmup
@@ -337,7 +352,8 @@ if __name__ == "__main__":
     j.add_argument("--t3x", type=Path, default=REPO_ROOT / "dist/jasper-600m-prod.t3x")
     j.add_argument("--model", default=str(REPO_ROOT / "dist/jasper-600m-tokenizer"))
     j.add_argument("--data-dir", type=Path, default=REPO_ROOT / "work/jasper_prod_data")
-    j.add_argument("--cache-dir", type=Path, default=REPO_ROOT / "work/jasper_prod_cache")
+    j.add_argument("--cache-dir", type=Path, default=REPO_ROOT / "work/jasper_prod_cache_v2")
+    j.add_argument("--no-query-prompt", action="store_true")
     j.add_argument("--threads", type=int, default=0)
 
     d = sub.add_parser("d3")
